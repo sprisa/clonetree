@@ -28,6 +28,58 @@ jobs:
       - name: Run native filesystem tests
         run: docker run --rm --privileged clonetree-e2e
 
+  libraries:
+    name: Zig libraries on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-linux-musl
+          - os: macos-latest
+            target: aarch64-macos
+          # Some of macOS's functions are different on Intel.
+          - os: macos-15-intel
+            target: x86_64-macos
+    defaults:
+      run:
+        working-directory: lib
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        run: zig fmt --check .
+      - name: Build
+        run: zig build install build-tests -Dtarget=${{ matrix.target }} --release=safe
+      - name: Test on XFS and Btrfs
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '0'
+          GOWORK: 'off'
+        run: |
+          go test -c -o zig-out/bin/test-go-clonefile ./clonefile
+          go test -c -o zig-out/bin/test-go-clonetree ./clonetree
+          sudo modprobe -a loop xfs btrfs
+          sudo bash testing/linux.sh zig-out/bin/test-*
+      - name: Test on APFS
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil create -quiet -size 20m -fs HFS+ -volname other "$RUNNER_TEMP/other.dmg"
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/other" "$RUNNER_TEMP/other.dmg"
+          export CLONEFILE_TEST_OTHER="$RUNNER_TEMP/other"
+          zig-out/bin/test-clonefile
+          zig-out/bin/test-clonetree
+          CLONETREE_TEST_REQUIRE=1 GOWORK=off go test -count=1 ./...
+
   macos:
     name: macOS APFS e2e
     runs-on: macos-latest
