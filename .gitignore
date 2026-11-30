@@ -2,3 +2,5 @@
 dist/
 docs/demo/.frames/
 docs/demo/.social.gif
+.zig-cache/
+zig-out/

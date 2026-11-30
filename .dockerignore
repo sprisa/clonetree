@@ -3,3 +3,5 @@
 clonetree
 **/*.clonetree
 *.test
+**/.zig-cache
+**/zig-out
