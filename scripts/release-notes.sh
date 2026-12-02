@@ -17,6 +17,10 @@ REPO="${2:-${RELEASE_REPO}}"
 REPO_URL="https://github.com/${REPO}"
 VERSION="${TAG#v}"          # image version without the leading "v"
 
+# Release tags are on commits beside main (see tag-release.sh), which fetching
+# main does not bring along.
+git fetch --quiet origin '+refs/tags/v*:refs/tags/v*'
+
 # Previous release tag (newest v* tag that isn't the one we're cutting).
 PREV="$(git tag --list 'v*' --sort=-v:refname | grep -vx "$TAG" | head -n1 || true)"
 if [ -n "$PREV" ]; then

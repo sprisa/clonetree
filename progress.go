@@ -8,6 +8,7 @@ import (
 
 	progressbar "charm.land/bubbles/v2/progress"
 	tea "charm.land/bubbletea/v2"
+	"github.com/sprisa/clonetree/lib/clonetree"
 )
 
 type progressActivity struct {
@@ -15,8 +16,8 @@ type progressActivity struct {
 	checking  bool
 }
 
-// progress is the shared state of a running clone or delete. Workers update it
-// with atomics; the live view samples it on each frame.
+// progress is the state of a running clone. update sets it from the library's
+// progress, and the live view samples it on each frame.
 type progress struct {
 	entries      atomic.Uint64
 	bytes        atomic.Uint64
@@ -50,9 +51,22 @@ func (p *progress) setTotal(total uint64) {
 	p.cloneStarted.Store(&started)
 }
 
-func (p *progress) add(size uint64) {
-	p.entries.Add(1)
-	p.bytes.Add(size)
+// update sets p from clonetree.New's progress.
+func (p *progress) update(from clonetree.Progress) {
+	p.bulk.Store(from.Whole)
+	if from.Total != nil && p.cloneStarted.Load() == nil {
+		p.setTotal(*from.Total)
+	}
+	p.entries.Store(from.Cloned)
+	p.bytes.Store(from.ClonedSize)
+	var activity *progressActivity
+	if from.Current != "" && (from.Phase == clonetree.PhaseCloning || from.Phase == clonetree.PhaseChecking) {
+		activity = &progressActivity{directory: from.Current, checking: from.Phase == clonetree.PhaseChecking}
+	}
+	if old := p.activity.Load(); old == nil || activity == nil || *old != *activity {
+		p.activity.Store(activity)
+	}
+	p.cleaning.Store(from.Phase == clonetree.PhaseRemoving)
 }
 
 func (p *progress) stop() {

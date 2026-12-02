@@ -1,7 +1,7 @@
 # lib
 
-clonetree's core as Zig libraries, and Go packages for them. clonetree itself
-does not use them yet.
+clonetree's core as Zig libraries, and Go packages for them, which the clonetree
+CLI uses.
 
 ## libclonefile
 
@@ -87,6 +87,10 @@ infos, err := clonetree.Info(ctx, ".", &clonetree.InfoOptions{
 }, nil)
 err = clonetree.Delete(ctx, ".", "feature", nil, nil)
 ```
+
+The packages are one module, `github.com/sprisa/clonetree/lib`, which only needs
+the standard library, so it adds none of the CLI's dependencies. Its versions are
+clonetree's.
 
 They run the workers, and stop them when the context is done. They need no cgo,
 and building them needs only Go. On other platforms than macOS and Linux, on
