@@ -63,5 +63,5 @@ tasks:
         --verify-tag
         --title "v{{.VERSION}}"
         --notes-file ./dist/RELEASE_NOTES.md
-        ./dist/*.tar.gz ./dist/*.zip ./dist/checksums.txt
+        ./dist/*.tar.gz ./dist/checksums.txt
       - task: update:homebrew
