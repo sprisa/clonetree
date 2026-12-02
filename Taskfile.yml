@@ -11,7 +11,6 @@ vars:
     sh: cat version.txt | tr -d '[:space:]'
 
 env:
-  GOWORK: 'off'
   CLONETREE_VERSION: '{{.VERSION}}'
 
 tasks:
@@ -43,20 +42,25 @@ tasks:
     cmd: node scripts/update-homebrew.mjs "{{.HOMEBREW_TAP}}" "{{.RELEASE_REPO}}"
 
   release:
-    desc: Cut a GitHub Release
+    desc: Cut a GitHub Release from the latest main, at the version in version.txt
     preconditions:
       - sh: command -v gh >/dev/null
         msg: "GitHub CLI not found. Install it: https://cli.github.com (brew install gh)"
       - sh: gh auth status >/dev/null 2>&1
         msg: "Not logged in to GitHub CLI. Run: gh auth login"
     cmds:
+      - bash scripts/tag-release.sh --check {{.VERSION}}
       - task: build:go
       - node scripts/homebrew-bottles.mjs
+      # Tags v{{.VERSION}} and lib/v{{.VERSION}} on a commit that requires the
+      # library at that version, for go install. See the script.
+      - bash scripts/tag-release.sh {{.VERSION}}
       - task: publish:npm
       - ./scripts/release-notes.sh v{{.VERSION}} {{.RELEASE_REPO}} > ./dist/RELEASE_NOTES.md
       - >-
         gh release create v{{.VERSION}}
         --repo {{.RELEASE_REPO}}
+        --verify-tag
         --title "v{{.VERSION}}"
         --notes-file ./dist/RELEASE_NOTES.md
         ./dist/*.tar.gz ./dist/*.zip ./dist/checksums.txt

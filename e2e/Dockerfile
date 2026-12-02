@@ -1,11 +1,12 @@
 ARG GO_VERSION=1.26
 FROM golang:${GO_VERSION}-bookworm AS build
 WORKDIR /src
-COPY go.mod go.sum ./
+COPY go.mod go.sum go.work go.work.sum ./
+COPY lib/go.mod lib/
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOWORK=off go build -trimpath -o /out/clonetree . \
-    && CGO_ENABLED=0 GOWORK=off go test -c -o /out/clonetree-e2e.test ./e2e
+RUN CGO_ENABLED=0 go build -trimpath -o /out/clonetree . \
+    && CGO_ENABLED=0 go test -c -o /out/clonetree-e2e.test ./e2e
 
 FROM ubuntu:24.04
 RUN apt-get update \

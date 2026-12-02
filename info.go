@@ -3,46 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/sprisa/clonetree/lib/clonetree"
 	"github.com/urfave/cli/v3"
 )
-
-type snapshot struct {
-	id   string
-	path string
-}
-
-// listSnapshots returns the snapshots in directory, sorted by ID. It reads only
-// the directory itself, never the snapshots' contents.
-func listSnapshots(directory string) ([]snapshot, error) {
-	entries, err := os.ReadDir(directory)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	var snapshots []snapshot
-	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasSuffix(entry.Name(), treeSuffix) {
-			continue
-		}
-		snapshots = append(snapshots, snapshot{
-			id:   strings.TrimSuffix(entry.Name(), treeSuffix),
-			path: filepath.Join(directory, entry.Name()),
-		})
-	}
-	return snapshots, nil
-}
 
 // projectSnapshots is the snapshot folder inside a project. --dir may name
 // either the folder holding the <id>.clonetree folders or the project itself,
@@ -51,23 +26,24 @@ const projectSnapshots = "clonetree"
 
 // findSnapshots resolves --dir for commands that read existing snapshots. It
 // returns the folder as the user wrote it (for display), its absolute path,
-// and the snapshots in it. When --dir holds no snapshots itself but its
-// clonetree/ folder does, that folder is used.
-func findSnapshots(cmd *cli.Command) (dir, directory string, snapshots []snapshot, err error) {
+// and the snapshots in it, sorted by name. When --dir holds no snapshots
+// itself but its clonetree/ folder does, that folder is used. It never reads
+// the snapshots' contents.
+func findSnapshots(cmd *cli.Command) (dir, directory string, snapshots []clonetree.Snapshot, err error) {
 	dir = cmd.String("dir")
 	directory, err = snapshotDirectory(cmd)
 	if err != nil {
 		return "", "", nil, err
 	}
-	snapshots, err = listSnapshots(directory)
-	if err != nil || len(snapshots) > 0 {
-		return dir, directory, snapshots, err
+	var d clonetree.Diagnostics
+	snapshots, err = clonetree.List(directory, &d)
+	if err != nil {
+		return "", "", nil, describe(err, &d, "")
 	}
-	nested := filepath.Join(directory, projectSnapshots)
-	if found, err := listSnapshots(nested); err == nil && len(found) > 0 {
-		return filepath.Join(dir, projectSnapshots), nested, found, nil
+	if len(snapshots) > 0 && filepath.Dir(snapshots[0].Path) != directory {
+		dir, directory = filepath.Join(dir, projectSnapshots), filepath.Join(directory, projectSnapshots)
 	}
-	return dir, directory, nil, nil
+	return dir, directory, snapshots, nil
 }
 
 func printNoSnapshots(w io.Writer, dir string) {
@@ -91,8 +67,8 @@ func showList(ctx context.Context, cmd *cli.Command) error {
 	columns := []column{{title: "ID", width: idWidth(snapshots)}, {title: "PATH"}}
 	printf(w, "%s\n", tableHeader(columns))
 	for _, s := range snapshots {
-		path := filepath.Join(dir, s.id+treeSuffix)
-		printf(w, "%s\n", tableRow(columns, styleBold.Render(safeText(s.id)), styleMuted.Render(safeText(path))))
+		path := filepath.Join(dir, s.Id+treeSuffix)
+		printf(w, "%s\n", tableRow(columns, styleBold.Render(safeText(s.Id)), styleMuted.Render(safeText(path))))
 	}
 	if isTerminalWriter(w) {
 		printf(w, "\n%s\n", styleMuted.Render(snapshotCount(len(snapshots))+" · Run clonetree info for storage usage"))
@@ -107,10 +83,10 @@ func snapshotCount(n int) string {
 	return fmt.Sprintf("%d snapshots", n)
 }
 
-func idWidth(snapshots []snapshot) int {
+func idWidth(snapshots []clonetree.Snapshot) int {
 	width := len("ID")
 	for _, s := range snapshots {
-		width = max(width, lipgloss.Width(safeText(s.id)))
+		width = max(width, lipgloss.Width(safeText(s.Id)))
 	}
 	return width
 }
@@ -125,7 +101,7 @@ const percentWidth = 6
 // DISK USED, SAVED compared with a FULL COPY". Without it, only the logical
 // SIZE is shown. The live view adds an unlabeled progress column after these,
 // so values stay in place as each row finishes.
-func infoColumns(snapshots []snapshot, wantDisk bool) []column {
+func infoColumns(snapshots []clonetree.Snapshot, wantDisk bool) []column {
 	id := column{title: "ID", width: idWidth(snapshots)}
 	if !wantDisk {
 		return []column{id, {title: "SIZE", width: sizeWidth, right: true}}
@@ -167,73 +143,84 @@ func showInfo(ctx context.Context, cmd *cli.Command) error {
 		return nil
 	}
 	wantDisk := !cmd.Bool("size-only")
-	roots := make([]string, len(snapshots))
-	for i, s := range snapshots {
-		roots[i] = s.path
-	}
 	started := time.Now()
-	m, err := startSizes(ctx, roots, wantDisk, sizeWorkers())
-	if err != nil {
-		return err
-	}
 	columns := infoColumns(snapshots, wantDisk)
 
 	// Live per-snapshot progress, estimated from the entry counts of the last
 	// interactive run. Estimates only drive the display; sizes are always live.
 	errWriter := cmd.Root().ErrWriter
 	interactive := !cmd.Bool("no-progress") && isTerminalWriter(errWriter)
+	options := &clonetree.InfoOptions{SizeOnly: !wantDisk}
 	var estimates map[string]uint64
+	var latest atomic.Pointer[[]clonetree.SnapshotInfo]
 	if interactive {
 		estimates = loadEstimates()
+		options.Progress = func(infos []clonetree.SnapshotInfo) { latest.Store(&infos) }
 	}
 	view := startLive(ctx, errWriter, !interactive, func(now time.Time, _ int) liveFrame {
-		return infoFrame(ctx, snapshots, columns, m, estimates, started, now)
+		infos := waitingFor(snapshots)
+		if p := latest.Load(); p != nil {
+			infos = *p
+		}
+		return infoFrame(ctx, columns, infos, estimates, started, now)
 	})
-	err = m.wait()
+	var d clonetree.Diagnostics
+	infos, err := clonetree.Info(ctx, directory, options, &d)
 	view.stop()
-	if err != nil && ctx.Err() != nil {
-		return ctx.Err()
-	}
 	if err != nil {
-		job, _ := m.failed()
-		for i, j := range m.jobs {
-			if j == job {
-				return fmt.Errorf("size of %s: %w", snapshots[i].id+treeSuffix, err)
+		err = describe(err, &d, "")
+		for _, s := range snapshots {
+			if d.Path == s.Path || strings.HasPrefix(d.Path, s.Path+string(filepath.Separator)) {
+				return fmt.Errorf("size of %s: %w", s.Id+treeSuffix, err)
 			}
 		}
 		return err
 	}
 	if interactive {
-		measured := make(map[string]uint64, len(m.jobs))
-		for _, job := range m.jobs {
-			measured[job.root] = job.entries.Load()
+		measured := make(map[string]uint64, len(infos))
+		for _, info := range infos {
+			measured[info.Path] = info.Entries
 		}
 		saveEstimates(directory, measured)
 	}
 
+	// The snapshots can have changed since they were listed.
+	found := make([]clonetree.Snapshot, len(infos))
+	for i, info := range infos {
+		found[i] = info.Snapshot
+	}
+	columns = infoColumns(found, wantDisk)
 	printf(w, "%s\n", tableHeader(columns))
-	for i, job := range m.jobs {
-		printf(w, "%s\n", tableRow(columns, measuredCells(snapshots[i], job.sizes(), wantDisk)...))
+	for _, info := range infos {
+		printf(w, "%s\n", tableRow(columns, measuredCells(info, wantDisk)...))
 	}
 	if isTerminalWriter(w) {
-		printf(w, "\n%s\n", styleMuted.Render(infoSummary(m, wantDisk, time.Since(started))))
+		printf(w, "\n%s\n", styleMuted.Render(infoSummary(infos, wantDisk, time.Since(started))))
 	}
 	return nil
 }
 
+// waitingFor is how snapshots look before they have been measured.
+func waitingFor(snapshots []clonetree.Snapshot) []clonetree.SnapshotInfo {
+	infos := make([]clonetree.SnapshotInfo, len(snapshots))
+	for i, s := range snapshots {
+		infos[i] = clonetree.SnapshotInfo{Snapshot: s, Measured: clonetree.Measured{State: clonetree.StateWaiting}}
+	}
+	return infos
+}
+
 // infoSummary totals the table: how much the clones use and how much they save
 // compared with full copies.
-func infoSummary(m *sizeMeasurement, wantDisk bool, elapsed time.Duration) string {
-	summary := snapshotCount(len(m.jobs))
+func infoSummary(infos []clonetree.SnapshotInfo, wantDisk bool, elapsed time.Duration) string {
+	summary := snapshotCount(len(infos))
 	var used, full uint64
 	known := wantDisk
-	for _, job := range m.jobs {
-		size := job.sizes()
-		full += size.Logical
-		if size.Private == nil {
+	for _, info := range infos {
+		full += info.Size
+		if info.PrivateSize == nil {
 			known = false
 		} else {
-			used += *size.Private
+			used += *info.PrivateSize
 		}
 	}
 	if known {
@@ -247,17 +234,17 @@ func infoSummary(m *sizeMeasurement, wantDisk bool, elapsed time.Duration) strin
 	return summary + " · measured in " + stopwatch(elapsed)
 }
 
-func measuredCells(s snapshot, size sizes, wantDisk bool) []string {
-	name := styleBold.Render(safeText(s.id))
+func measuredCells(info clonetree.SnapshotInfo, wantDisk bool) []string {
+	name := styleBold.Render(safeText(info.Id))
 	if !wantDisk {
-		return []string{name, bytesString(size.Logical)}
+		return []string{name, bytesString(info.Size)}
 	}
 	used, saved := styleMuted.Render("n/a"), styleMuted.Render("n/a")
-	if size.Private != nil {
-		used = bytesString(*size.Private)
-		saved = styleAccent.Render(savedPercent(*size.Private, size.Logical))
+	if info.PrivateSize != nil {
+		used = bytesString(*info.PrivateSize)
+		saved = styleAccent.Render(savedPercent(*info.PrivateSize, info.Size))
 	}
-	return []string{name, used, saved, bytesString(size.Logical)}
+	return []string{name, used, saved, bytesString(info.Size)}
 }
 
 const infoBarWidth = 16
@@ -265,7 +252,7 @@ const infoBarWidth = 16
 // infoFrame renders the snapshot table. Every row keeps the same columns while it
 // runs and after it finishes: sizes fill in place, and progress has a column of
 // its own. Rows resolve as soon as their snapshot is measured.
-func infoFrame(ctx context.Context, snapshots []snapshot, columns []column, m *sizeMeasurement,
+func infoFrame(ctx context.Context, columns []column, infos []clonetree.SnapshotInfo,
 	estimates map[string]uint64, started, now time.Time) liveFrame {
 	bar := newBar(infoBarWidth)
 	wantDisk := len(columns) == 4
@@ -275,44 +262,39 @@ func infoFrame(ctx context.Context, snapshots []snapshot, columns []column, m *s
 	b.WriteString(tableHeader(columns))
 	var scanned, expected uint64
 	allEstimated, finished := true, 0
-	for i, job := range m.jobs {
+	for _, info := range infos {
 		b.WriteByte('\n')
-		entries := job.entries.Load()
+		entries := info.Entries
 		scanned += entries
-		begun, end := job.started.Load(), job.finished.Load()
-		if end != nil {
+		elapsed := styleMuted.Render(stopwatch(time.Duration(info.ElapsedNs)))
+		if info.State == clonetree.StateDone {
 			finished++
 			expected += entries
-			took := time.Duration(0)
-			if begun != nil {
-				took = end.Sub(*begun)
-			}
-			cells := append(measuredCells(snapshots[i], job.sizes(), wantDisk), markSuccess+" "+styleMuted.Render(stopwatch(took)))
+			cells := append(measuredCells(info, wantDisk), markSuccess+" "+elapsed)
 			b.WriteString(tableRow(live, cells...))
 			continue
 		}
-		estimate := estimates[job.root]
+		estimate := estimates[info.Path]
 		expected += max(estimate, entries)
 		allEstimated = allEstimated && estimate != 0
-		cells := []string{styleBold.Render(safeText(snapshots[i].id)), pending}
+		cells := []string{styleBold.Render(safeText(info.Id)), pending}
 		if wantDisk {
 			cells = append(cells, pending, pending)
 		}
-		if begun == nil {
+		if info.State == clonetree.StateWaiting {
 			b.WriteString(tableRow(live, append(cells, markPending+" "+styleMuted.Render("Waiting"))...))
 			continue
 		}
 		// Running totals fill in muted; SAVED waits for the final numbers.
-		logical := styleMuted.Render(bytesString(job.logical.Load()))
+		logical := styleMuted.Render(bytesString(info.Size))
 		if !wantDisk {
 			cells[1] = logical
 		} else {
 			cells[3] = logical
-			if job.privateKnown.Load() {
-				cells[1] = styleMuted.Render(bytesString(job.private.Load()))
+			if info.PrivateSize != nil {
+				cells[1] = styleMuted.Render(bytesString(*info.PrivateSize))
 			}
 		}
-		elapsed := styleMuted.Render(stopwatch(now.Sub(*begun)))
 		progress := spinnerFrame(started, now) + " " + styleMuted.Render(countString(float64(entries))+" entries") + dot + elapsed
 		if estimate != 0 {
 			// The tree may have grown since the estimate; never claim completion early.
@@ -323,11 +305,17 @@ func infoFrame(ctx context.Context, snapshots []snapshot, columns []column, m *s
 	}
 	b.WriteString("\n\n")
 	if ctx.Err() != nil {
-		b.WriteString(spinnerFrame(started, now) + " " + styleBold.Render("Stopping") + dot +
-			styleMuted.Render("Press Ctrl+C again to exit immediately"))
+		b.WriteString(spinnerFrame(started, now))
+		b.WriteString(" ")
+		b.WriteString(styleBold.Render("Stopping"))
+		b.WriteString(dot)
+		b.WriteString(styleMuted.Render("Press Ctrl+C again to exit immediately"))
 	} else {
-		b.WriteString(styleMuted.Render(fmt.Sprintf("Measuring %d of %d", len(m.jobs)-finished, len(m.jobs))) + dot +
-			styleMuted.Render(countString(float64(scanned))+" entries") + dot + styleMuted.Render(stopwatch(now.Sub(started))))
+		b.WriteString(styleMuted.Render(fmt.Sprintf("Measuring %d of %d", len(infos)-finished, len(infos))))
+		b.WriteString(dot)
+		b.WriteString(styleMuted.Render(countString(float64(scanned)) + " entries"))
+		b.WriteString(dot)
+		b.WriteString(styleMuted.Render(stopwatch(now.Sub(started))))
 	}
 	terminal := tea.NewProgressBar(tea.ProgressBarIndeterminate, 0)
 	if allEstimated && expected > 0 {

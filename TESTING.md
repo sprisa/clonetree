@@ -3,7 +3,7 @@
 ## Unit tests
 
 ```sh
-GOWORK=off go test -race ./...
+go test -race ./... ./lib/...
 ```
 
 The black-box `e2e` package is opt-in. Configured runs fail if the fixture directory
@@ -30,8 +30,8 @@ new image files, not existing disks.
 ```sh
 sudo apt-get update
 sudo apt-get install -y xfsprogs btrfs-progs util-linux e2fsprogs
-GOWORK=off go build -o /tmp/clonetree-e2e .
-GOWORK=off go test -c -o /tmp/clonetree-e2e.test ./e2e
+go build -o /tmp/clonetree-e2e .
+go test -c -o /tmp/clonetree-e2e.test ./e2e
 sudo env CLONETREE_E2E_BINARY=/tmp/clonetree-e2e \
   CLONETREE_E2E_TEST_BINARY=/tmp/clonetree-e2e.test bash e2e/linux.sh
 ```
@@ -40,7 +40,7 @@ To use an already-mounted filesystem, run without mount privileges:
 
 ```sh
 CLONETREE_E2E_ROOT=/mnt/test-volume CLONETREE_E2E_FS=xfs \
-  GOWORK=off go test -count=1 -v ./e2e
+  go test -count=1 -v ./e2e
 ```
 
 Use `btrfs` for Btrfs, and optionally set `CLONETREE_E2E_OTHER_ROOT` to a writable
@@ -73,9 +73,9 @@ cannot, to also test cloning from and to one.
 [`lib/testing/linux.sh`](lib/testing/linux.sh) runs them on new XFS and Btrfs
 images, as root and as a user. Its first lines show how to run it in Docker.
 
-The Go packages in `lib/` are a module of their own. Run their tests there, with
-`go test ./...`. They skip most of what they do if `TMPDIR` is on a filesystem
-that cannot clone. With
+The Go packages in `lib/` are a module of their own, which `go.work` includes, so
+their tests run with the unit tests, above. They skip most of what they do if
+`TMPDIR` is on a filesystem that cannot clone. With
 `CLONETREE_TEST_REQUIRE` set, they fail instead. `linux.sh` sets both, and can
 run them too.
 

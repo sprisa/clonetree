@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,133 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sprisa/clonetree/lib/clonetree"
 )
 
-func TestTreeSizeDoesNotFollowSymlinks(t *testing.T) {
-	root := t.TempDir()
-	write(t, filepath.Join(root, "file"), "hello")
-	if err := os.Symlink(root, filepath.Join(root, "loop")); err != nil {
-		t.Fatal(err)
-	}
-	size, err := treeSize(context.Background(), root)
-	if err != nil || size.Logical != 5 {
-		t.Fatalf("size: %+v, %v", size, err)
-	}
-}
-
-// walkSize is a sequential reference implementation.
-func walkSize(t *testing.T, root string) (logical, entries uint64) {
-	t.Helper()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if path == root {
-			return nil
-		}
-		entries++
-		if d.Type().IsRegular() {
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			logical += uint64(info.Size())
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return logical, entries
-}
-
-func sizeFixture(t *testing.T, name string, width, depth int) string {
-	t.Helper()
-	root := filepath.Join(fixture(t), name)
-	var fill func(string, int)
-	fill = func(dir string, level int) {
-		for i := range width {
-			write(t, filepath.Join(dir, fmt.Sprintf("file-%d", i)), strings.Repeat("x", i+level))
-			if level < depth {
-				fill(filepath.Join(dir, fmt.Sprintf("dir-%d", i)), level+1)
-			}
-		}
-	}
-	fill(root, 0)
-	if err := os.Symlink("file-0", filepath.Join(root, "link")); err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
-
-func TestConcurrentSizesMatchSequentialWalk(t *testing.T) {
-	roots := []string{sizeFixture(t, "wide", 6, 3), sizeFixture(t, "small", 2, 1), sizeFixture(t, "deep", 2, 6)}
-	file := filepath.Join(fixture(t), "file")
-	write(t, file, "plain")
-	roots = append(roots, file)
-	for _, workers := range []int{1, 3, 16} {
-		m, err := startSizes(context.Background(), roots, true, workers)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := m.wait(); err != nil {
-			t.Fatal(err)
-		}
-		for i, root := range roots[:3] {
-			logical, entries := walkSize(t, root)
-			job := m.jobs[i]
-			if job.logical.Load() != logical || job.entries.Load() != entries || job.finished.Load() == nil {
-				t.Fatalf("%d workers, %s: %d bytes/%d entries, want %d/%d",
-					workers, root, job.logical.Load(), job.entries.Load(), logical, entries)
-			}
-			if runtime.GOOS == "darwin" && job.sizes().Private == nil {
-				t.Fatalf("APFS private size unavailable for %s", root)
-			}
-		}
-		if got := m.jobs[3].sizes().Logical; got != 5 {
-			t.Fatalf("file root: %d bytes", got)
-		}
-	}
-}
-
-func TestSizeErrorsAndCancellation(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
-	}
-	root := sizeFixture(t, "locked", 3, 2)
-	locked := filepath.Join(root, "dir-1", "dir-2")
-	if err := os.Chmod(locked, 0); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(locked, 0755)
-	m, err := startSizes(context.Background(), []string{sizeFixture(t, "ok", 3, 2), root}, false, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.wait(); !os.IsPermission(err) {
-		t.Fatalf("unreadable directory: %v", err)
-	}
-	if job, _ := m.failed(); job != m.jobs[1] {
-		t.Fatal("error attributed to the wrong tree")
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := treeSizeWithPrivate(ctx, sizeFixture(t, "cancelled", 2, 2), false); err != context.Canceled {
-		t.Fatalf("cancelled measurement: %v", err)
-	}
-}
-
 func TestSkipPrivateSize(t *testing.T) {
-	root := fixture(t)
-	write(t, filepath.Join(root, "nested", "data"), "hello")
-	if err := os.Symlink(root, filepath.Join(root, "loop")); err != nil {
-		t.Fatal(err)
-	}
-	got, err := treeSizeWithPrivate(context.Background(), root, false)
-	if err != nil || got.Logical != 5 || got.Private != nil {
-		t.Fatalf("size without private accounting: %+v, %v", got, err)
-	}
 	parent := fixture(t)
 	write(t, filepath.Join(parent, "clonetree", "snapshot.clonetree", "data"), "hello")
 	t.Chdir(parent)
@@ -204,24 +80,23 @@ func TestListDoesNotMeasure(t *testing.T) {
 
 func TestInfoFrameResolvesRowsIndependently(t *testing.T) {
 	started := time.Now()
-	roots := []string{"/s/done", "/s/estimated", "/s/unknown", "/s/waiting"}
-	snapshots := []snapshot{{id: "done", path: roots[0]}, {id: "estimated", path: roots[1]}, {id: "unknown", path: roots[2]}, {id: "waiting", path: roots[3]}}
-	m := &sizeMeasurement{}
-	for _, root := range roots {
-		m.jobs = append(m.jobs, &sizeJob{root: root, done: make(chan struct{})})
+	private := uint64(1 << 20)
+	row := func(id string, state clonetree.State, size, entries uint64, elapsed time.Duration) clonetree.SnapshotInfo {
+		return clonetree.SnapshotInfo{
+			Snapshot: clonetree.Snapshot{Id: id, Path: "/s/" + id},
+			Measured: clonetree.Measured{State: state, Size: size, Entries: entries, ElapsedNs: uint64(elapsed)},
+		}
 	}
-	m.jobs[0].logical.Store(5 << 30)
-	m.jobs[0].privateKnown.Store(true)
-	m.jobs[0].private.Store(1 << 20)
-	m.jobs[0].finish()
-	m.jobs[1].started.Store(&started)
-	m.jobs[1].entries.Store(250)
-	m.jobs[1].logical.Store(3 << 30)
-	m.jobs[2].started.Store(&started)
-	m.jobs[2].entries.Store(1500)
-	estimates := map[string]uint64{roots[1]: 1000}
-	m.jobs[0].started.Store(&started)
-	frame := infoFrame(context.Background(), snapshots, infoColumns(snapshots, true), m, estimates, started, started.Add(19900*time.Millisecond))
+	infos := []clonetree.SnapshotInfo{
+		row("done", clonetree.StateDone, 5<<30, 0, 2*time.Second),
+		row("estimated", clonetree.StateMeasuring, 3<<30, 250, 19900*time.Millisecond),
+		row("unknown", clonetree.StateMeasuring, 0, 1500, 19900*time.Millisecond),
+		row("waiting", clonetree.StateWaiting, 0, 0, 0),
+	}
+	infos[0].PrivateSize = &private
+	estimates := map[string]uint64{"/s/estimated": 1000}
+	snapshots := []clonetree.Snapshot{infos[0].Snapshot, infos[1].Snapshot, infos[2].Snapshot, infos[3].Snapshot}
+	frame := infoFrame(context.Background(), infoColumns(snapshots, true), infos, estimates, started, started.Add(19900*time.Millisecond))
 	lines := strings.Split(ansi.Strip(frame.content), "\n")
 	if len(lines) < 5 || !strings.Contains(lines[0], "DISK USED") ||
 		!strings.Contains(lines[1], "1.0 MiB") || !strings.Contains(lines[1], "99.9%") || !strings.Contains(lines[1], "5.0 GiB") || !strings.Contains(lines[1], "✓") ||
@@ -242,6 +117,64 @@ func TestInfoFrameResolvesRowsIndependently(t *testing.T) {
 	}
 	if !strings.Contains(lines[len(lines)-1], "Measuring 3 of 4") || frame.progress == nil {
 		t.Fatalf("info footer: %q", lines[len(lines)-1])
+	}
+}
+
+// snapshotSizes measures the only snapshot in dir.
+func snapshotSizes(t *testing.T, dir string) clonetree.SnapshotInfo {
+	t.Helper()
+	infos, err := clonetree.Info(t.Context(), dir, nil, nil)
+	if err != nil || len(infos) != 1 {
+		t.Fatalf("info: %+v, %v", infos, err)
+	}
+	return infos[0]
+}
+
+func TestInfoSizeGrowsWhenOriginalChanges(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("XFS frees what a removed file used a little later")
+	}
+	for _, operation := range []string{"overwrite", "delete"} {
+		t.Run(operation, func(t *testing.T) {
+			root := fixture(t)
+			requireCloning(t, root)
+			if err := initProject(root); err != nil {
+				t.Fatal(err)
+			}
+			source := filepath.Join(root, "nested", "data")
+			if err := os.Mkdir(filepath.Dir(source), 0755); err != nil {
+				t.Fatal(err)
+			}
+			data := make([]byte, 1024*1024)
+			if err := os.WriteFile(source, data, 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := newTree(context.Background(), root, root, "snapshot", nil); err != nil {
+				t.Fatal(err)
+			}
+			tree := filepath.Join(root, "snapshot.clonetree")
+			before := snapshotSizes(t, root)
+			if before.PrivateSize == nil {
+				t.Fatal("private size unavailable")
+			}
+			if operation == "delete" {
+				if err := os.Remove(source); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				data[0] = 1
+				if err := os.WriteFile(source, data, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after := snapshotSizes(t, root)
+			if after.PrivateSize == nil || *after.PrivateSize <= *before.PrivateSize {
+				t.Fatalf("snapshot did not acquire private storage: before %+v, after %+v", before, after)
+			}
+			if after.Size != before.Size || read(t, filepath.Join(tree, "nested", "data"))[0] != 0 {
+				t.Fatal("original change altered snapshot content or logical size")
+			}
+		})
 	}
 }
 
