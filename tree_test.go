@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sprisa/clonetree/lib/clonefile"
 )
 
 func fixture(t *testing.T) string {
@@ -45,13 +46,12 @@ func requireCloning(t *testing.T, root string) {
 	t.Helper()
 	source, target := filepath.Join(root, "probe"), filepath.Join(root, "probe-clone")
 	write(t, source, "native cloning probe")
-	err := cloneFile(source, target)
+	err := clonefile.Clone(source, target)
 	defer os.Remove(source)
 	defer os.Remove(target)
 	if err != nil {
 		// Integration tests require a reflink-capable test filesystem.
-		if strings.Contains(err.Error(), "not supported") || strings.Contains(err.Error(), "not implemented") ||
-			runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		if errors.Is(err, errors.ErrUnsupported) {
 			t.Skipf("native cloning unavailable: %v", err)
 		}
 		t.Fatal(err)
@@ -413,29 +413,5 @@ func TestVCSReferencesAreCopiedVerbatim(t *testing.T) {
 	}
 	if read(t, filepath.Join(external, "sapling-store", "keep")) != "external data" {
 		t.Fatal("changed external store")
-	}
-}
-
-func TestRemoveTreeStreamsReadonlyDirectoryWithoutFollowingLinks(t *testing.T) {
-	root, outside := fixture(t), fixture(t)
-	write(t, filepath.Join(outside, "keep"), "outside")
-	target := filepath.Join(root, "copy.clonetree")
-	for i := range 1000 {
-		write(t, filepath.Join(target, "readonly", fmt.Sprintf("file-%04d", i)), "data")
-	}
-	if err := os.Symlink(outside, filepath.Join(target, "outside")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(filepath.Join(target, "readonly"), 0555); err != nil {
-		t.Fatal(err)
-	}
-	if err := removeTree(target); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(target); !os.IsNotExist(err) {
-		t.Fatal("removed tree still exists")
-	}
-	if read(t, filepath.Join(outside, "keep")) != "outside" {
-		t.Fatal("cleanup followed an external symlink")
 	}
 }

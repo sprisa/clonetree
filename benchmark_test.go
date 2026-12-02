@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/sprisa/clonetree/lib/clonefile"
 )
 
 func benchmarkTree(b *testing.B) string {
@@ -30,17 +32,6 @@ func benchmarkTree(b *testing.B) string {
 	return root
 }
 
-func BenchmarkCountEntries(b *testing.B) {
-	root := benchmarkTree(b)
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		if _, err := countEntries(context.Background(), root); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
 func BenchmarkClone(b *testing.B) {
 	for _, enabled := range []bool{false, true} {
 		name := "Plain"
@@ -50,7 +41,7 @@ func BenchmarkClone(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			root, directory := benchmarkTree(b), b.TempDir()
 			probe := filepath.Join(directory, "probe")
-			if err := cloneFile(filepath.Join(root, "package-00", "file-00"), probe); err != nil {
+			if err := clonefile.Clone(filepath.Join(root, "package-00", "file-00"), probe); err != nil {
 				b.Skipf("native cloning unavailable: %v", err)
 			}
 			if err := os.Remove(probe); err != nil {
@@ -67,23 +58,12 @@ func BenchmarkClone(b *testing.B) {
 					b.Fatal(err)
 				}
 				b.StopTimer()
-				if err := removeTree(filepath.Join(directory, "copy.clonetree")); err != nil {
+				if err := deleteTree(context.Background(), directory, "copy", nil); err != nil {
 					b.Fatal(err)
 				}
 				b.StartTimer()
 			}
 		})
-	}
-}
-
-func BenchmarkTreeSize(b *testing.B) {
-	root := benchmarkTree(b)
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		if _, err := treeSize(context.Background(), root); err != nil {
-			b.Fatal(err)
-		}
 	}
 }
 

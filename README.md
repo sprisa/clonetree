@@ -27,8 +27,8 @@ starting from the files on disk rather than a commit.
 - **Share file storage.** Files are separate, but their existing data is not
   copied again. More space is used as either copy changes.
 
-In our [APFS benchmark](#benchmark), a **57.1 GiB checkout** with **320,652 files**
-cloned in **9.9 seconds** on average.
+In our [APFS benchmark](#benchmark), a **45.6 GiB checkout** with **287,005 files**
+cloned in **8.2 seconds**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
@@ -239,23 +239,22 @@ remains, remove it with `clonetree delete <id>` using the same `--dir` parent.
 
 ## Benchmark
 
-A **57.1 GiB** directory containing **320,652 files**, **59,778 directories**, and
-**16,844 symlinks** was cloned on an Apple M4 Max with 128 GiB RAM, macOS 27.0.1,
-APFS, and Go 1.27.3:
+A **45.6 GiB** directory containing **287,005 files**, **54,850 directories**, and
+**15,629 symlinks** was cloned on an Apple M4 Max with 128 GiB RAM, macOS 27.2.1,
+and APFS:
 
-| Measurement | Result |
-| --- | ---: |
-| Mean clone time | **9.9s** |
-| Mean process CPU time | **8.4s** |
-| Mean peak resident memory (RSS) | **14.0 MiB** |
-| Sampled peak Go heap | **4.9 MiB** |
+| Measurement | Result | clonetree 1.3.1 |
+| --- | ---: | ---: |
+| Clone time | **8.2s** | 8.7s |
+| Process CPU time | **6.9s** | 7.5s |
+| Peak resident memory (RSS) | **8.3 MiB** | 15.4 MiB |
 
-Timing and RSS are means of two runs. Heap was sampled separately. Source
-preparation, output verification, and deletion are excluded from the timings;
+Results are medians of four runs, alternating with clonetree 1.3.1 on the same
+source. Source preparation and deletion are excluded from the timings;
 filesystem caches were not cleared. Results depend on entry count, filesystem
 state, and other disk activity.
 
-See [performance](PERFORMANCE.md) for workload details, memory scaling, and
+See [performance](PERFORMANCE.md) for workload details, other commands, and
 benchmark commands.
 
 ## How it works
@@ -275,8 +274,8 @@ allocates storage for its changes without changing the other file's contents.
 | macOS | APFS clones |
 | Linux | XFS/Btrfs reflinks; reflink support must be enabled |
 
-Clonetree uses native cloning only, with no full-copy fallback. Ext4, Windows, and
-cross-filesystem clones are unsupported. On macOS, metadata is read in native
+Clonetree uses native cloning only, with no full-copy fallback. Ext4, Windows,
+32-bit systems, and cross-filesystem clones are unsupported. On macOS, metadata is read in native
 batches with reusable buffers; standard metadata reads handle unsupported
 filesystems and exceptional entries.
 

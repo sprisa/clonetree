@@ -40,8 +40,8 @@ func frameText(p *progress, label string, now time.Time) string {
 func TestProgressPercentageRateAndETA(t *testing.T) {
 	p := &progress{started: time.Now()}
 	p.setTotal(4)
-	p.add(1024)
-	p.add(1024)
+	p.entries.Store(2)
+	p.bytes.Store(2048)
 	status := frameText(p, "Counting entries", p.cloneStarted.Load().Add(2*time.Second))
 	for _, want := range []string{" 50%", "2/4 entries", "1/s", "ETA 2s", "2.0 KiB"} {
 		if !strings.Contains(status, want) {
