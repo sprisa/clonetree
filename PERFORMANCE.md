@@ -4,11 +4,15 @@ Clonetree shares existing file data through native filesystem clones. Runtime
 depends primarily on the number of entries and the filesystem's metadata work.
 Large file contents stay shared until either copy changes.
 
+Creating, measuring and deleting snapshots run in two Zig libraries in
+[`lib/`](lib/README.md), which the CLI calls through generated Go packages,
+without cgo. Clonetree 1.3.1 and earlier did this work in Go.
+
 ## Benchmarks
 
-Measured October 26, 2026, on an Apple M4 Max with 128 GiB RAM, macOS 27.0.1,
-APFS, and Go 1.27.3. Commands ran non-interactively with default Go garbage
-collection.
+Measured December 2, 2026, on an Apple M4 Max with 128 GiB RAM, macOS 27.2.1,
+and APFS. Each command ran alternately with clonetree 1.3.1's release build and
+the current build, on the same input, with `--no-progress`.
 
 ### APFS cloning
 
@@ -17,70 +21,55 @@ dependencies, build output, hidden files, and repository metadata.
 
 | Workload | Value |
 | --- | ---: |
-| Logical file bytes | 61,280,422,870 (**57.1 GiB**) |
-| Regular files | 320,652 |
-| Directories | 59,778 |
-| Symlinks | 16,844 |
+| Logical file bytes | 49,012,284,449 (**45.6 GiB**) |
+| Regular files | 287,005 |
+| Directories | 54,850 |
+| Symlinks | 15,629 |
 
-Results for `clonetree --no-progress new`, averaged over two runs:
+Results for `clonetree --no-progress new`, medians of four runs each:
 
-| Measurement | Mean |
-| --- | ---: |
-| Wall time | **9.867s** |
-| User CPU time | 0.260s |
-| System CPU time | 8.100s |
-| Total process CPU time | **8.360s** |
-| Peak resident memory (RSS) | **14.031 MiB** |
-
-| Run | Wall time | User CPU | System CPU | Peak RSS |
-| --- | ---: | ---: | ---: | ---: |
-| 1 | 9.963s | 0.260s | 8.190s | 14.203 MiB |
-| 2 | 9.771s | 0.260s | 8.010s | 13.859 MiB |
+| Measurement | Current | 1.3.1 |
+| --- | ---: | ---: |
+| Wall time | **8.15s** (8.14–8.19s) | 8.71s (8.66–8.73s) |
+| User CPU time | 0.08s | 0.23s |
+| System CPU time | 6.79s | 7.27s |
+| Total process CPU time | **6.87s** | 7.50s |
+| Peak resident memory (RSS) | **8.3 MiB** | 15.4 MiB |
 
 CPU time is user plus system time for the process. It measures CPU work across
 the command's lifetime, not peak utilization; cloning can occupy a core while
 running. Wall time also includes time waiting for filesystem operations.
 
-### Memory scaling
-
-The following fixed-depth sources have one small file per leaf directory, grouped
-into directories of at most 256 leaves. `runtime.MemStats.HeapAlloc` was sampled
-every 20 ms during clone creation, with fixture setup and deletion excluded.
-
-| Leaf directories | Sampled peak Go heap |
-| --- | ---: |
-| 4,000 | 3.71 MiB |
-| 16,000 | 3.74 MiB |
-| 64,000 | 3.73 MiB |
-
-On the monorepo workload, separately sampled peak Go heap was **4.9 MiB**.
-
-Go heap and RSS are different measurements. RSS covers the resident memory of the
-whole process. The live Go heap depends on traversal depth and fixed cache limits;
-it does not retain a record for every file or directory. Cumulative allocations
-increase as entries are processed, while garbage collection reclaims temporary
-metadata.
+On October 26, 2026, the monorepo was larger: 57.1 GiB, 320,652 files, 59,778
+directories, and 16,844 symlinks. The Go implementation cloned it in 9.8–10.0s,
+with 8.4s of CPU time and 14.0 MiB peak RSS.
 
 ### Size listing
 
 `info` walks every snapshot to calculate live sizes. It measures all snapshots
-concurrently with a shared pool of six directory readers. Readers prefer the first
-unfinished snapshot and move to later ones only when it has no directories ready,
-so rows finish in order while the total work stays the same. Child directories
-are opened relative to their parent's descriptor.
+concurrently with six workers, which are tasks of the library's `std.Io`, on
+goroutines. Workers take directories from the first unfinished snapshot and move
+to later ones only when it has no directories ready, so rows finish in order
+while the total work stays the same. Each directory is opened beneath its
+snapshot's own, without following symlinks.
 
-Measured November 24, 2026, on an Apple M4 Max with 128 GiB RAM and macOS 27.2.1:
-10 snapshots of a local monorepo, **4.83 million entries** and 527 GiB of logical
-file data in total. Commands ran with `--no-progress`, with warm caches.
+Measured December 2, 2026, on the same machine: the monorepo's 10 snapshots, with
+494 GiB of logical file data in total, with warm caches. Medians of three runs
+each:
 
-| Command | Before (sequential) | After (concurrent) | Process CPU after | Peak RSS after |
+| Command | Current | 1.3.1 | Process CPU, current (1.3.1) | Peak RSS, current (1.3.1) |
 | --- | ---: | ---: | ---: | ---: |
-| `info` | 120–126s | **17.8–18.7s** | 58.5–65.5s | 21.6 MiB |
-| `info --size-only` | 69.2s | **13.5–13.7s** | 41.2–42.5s | 22.7 MiB |
+| `info` | **10.8s** | 10.9s | 34.0s (35.2s) | **10.3 MiB** (21.4 MiB) |
+| `info --size-only` | 8.9s | 8.8s | 26.1s (26.6s) | **10.4 MiB** (21.5 MiB) |
+
+On two clones of the cloning workload, `info` took 1.34s (1.38s with 1.3.1), and
+`info --size-only` 1.08s (1.01s), with ranges that overlap.
 
 The concurrent walk uses more total CPU: most of `getattrlistbulk`'s work on APFS
-runs under kernel locks, and contention grows with the number of readers. Sweeping
-the reader count on the same workload (disk usage included):
+runs under kernel locks, and contention grows with the number of readers. On
+November 24, 2026, with 10 snapshots and 4.83 million entries, the Go
+implementation's sequential walk took 120–126s, and six readers 17.8–18.7s.
+Sweeping the reader count on that workload (disk usage included):
 
 | Readers | Wall time | System CPU |
 | ---: | ---: | ---: |
@@ -92,9 +81,8 @@ the reader count on the same workload (disk usage included):
 | 16 | 34.7–36.0s | 429–445s |
 
 Six readers is the knee: eight is no faster and costs half again as much CPU.
-Beyond that, wall time gets worse as well. Opening child directories relative to
-their parents did not change these numbers; the contention is inside the
-metadata reads themselves.
+Beyond that, wall time gets worse as well. The contention is inside the metadata
+reads themselves.
 
 `--size-only` omits the disk-usage queries behind `DISK USED` and `SAVED`: APFS
 private size on macOS, and opening each file for `FIEMAP` on Linux.
@@ -111,7 +99,7 @@ not flag as shared. Btrfs stores very small files inline with their metadata,
 and clones copy that data; FIEMAP reports such extents as a whole block, so
 they count only the file's bytes.
 
-Measured in the Ubuntu e2e container (kernel 7.2) on 1–3 GiB loop images: a
+Measured with the Go implementation in the Ubuntu e2e container (kernel 7.2) on 1–3 GiB loop images: a
 project with 60,000 small files and a 100 MiB file, cloned, with 20 MiB of the
 large file rewritten in the clone. Warm caches.
 
@@ -125,15 +113,21 @@ costs three to four times the metadata-only scan; `--size-only` skips it.
 
 ### Deletion
 
-`delete` removes a snapshot with four parallel workers. Workers take
-directories, unlink their files relative to the open directory, and remove each
-directory once everything inside it is gone. Cleanup after a cancelled or
-failed `new` uses the same path. If parallel removal hits anything unexpected,
-the serial `os.RemoveAll` path finishes the job.
+`delete` removes a snapshot with four workers. Workers take directories, unlink
+their files relative to the open directory, and remove each directory once
+everything inside it is gone. Directories that copied permissions make read-only
+are made writable first. A directory that is not empty afterwards, as some
+filesystems skip entries while others are removed, is read again. Cleanup after
+a cancelled or failed `new` uses the same path, and cannot itself be cancelled.
 
-Measured November 25, 2026, on the same machine: a fresh APFS clone of a sample
-project with 254,000 files (`go run ./docs/demo/fixture`, 900 packages), one
-fresh clone per run, two runs each.
+On December 2, 2026, deleting a clone of the cloning workload took 8.05s, and
+7.98s with 1.3.1 (medians of four), with the same CPU time: 23.4s, nearly all in
+the kernel. Peak RSS was 8.8 MiB, and 16.0 MiB with 1.3.1.
+
+The number of workers came from a sweep on November 25, 2026, with the Go
+implementation: a fresh APFS clone of a sample project with 254,000 files
+(`go run ./docs/demo/fixture`, 900 packages), one fresh clone per run, two runs
+each.
 
 | Removal | Wall time |
 | --- | ---: |
@@ -187,38 +181,39 @@ without waiting for cleanup. Graceful cancellation removes the partial clone.
 ### Metadata traversal and memory bounds
 
 On macOS, `getattrlistbulk` reads metadata into reusable 64 KiB buffers. Names are
-owned independently of those buffers. Standard metadata reads handle unsupported
-bulk operations, mount points, firmlinks, and missing required attributes.
-Linux uses the standard metadata reader and per-file XFS/Btrfs reflinks.
+owned independently of those buffers. Reading each entry on its own handles
+unsupported bulk operations, mount points, firmlinks, and missing required
+attributes. Linux reads directories with `getdents64` into 16 KiB buffers and
+`statx`, and clones each file with `FICLONE`.
 
 Native-clone eligibility tracks unsafe directory paths and their ancestors, with
 a limit of 4,096 paths. Reaching that limit selects the per-entry path. Pending
 late-exclusion records are capped too. Directory metadata is read when needed
 during restoration. Traversal and cleanup enumerate entries in bounded batches.
 
-Writable trees are removed directly in one streaming pass. If copied directory
-permissions prevent deletion, remaining directories are made writable in bounded
-batches and removal is retried.
+Removal keeps a record for each directory that it has found and not yet
+removed, but not for files.
 
 Working memory therefore scales with traversal depth and fixed limits, rather
 than total entry count. Runtime still scales with the entries being visited.
 
 ## Measurement method
 
-- Binaries were built with `go build -trimpath -ldflags='-s -w'`. `GOGC`,
-  `GOMEMLIMIT`, and `GODEBUG` were unset.
+- Binaries were built with `go build -trimpath -ldflags='-s -w'`, as releases are.
+  The 1.3.1 binary is its release build. `GOGC`, `GOMEMLIMIT`, and `GODEBUG` were
+  unset.
+- The two versions alternated, with the first in each round alternating too,
+  after a warm-up run of each.
 - Commands used a prepared input snapshot and wrote outside it on the same APFS
   filesystem. Existing `.clonetree` directories were excluded from that input.
 - Wall time surrounds `/usr/bin/time -l <command>`. CPU time and peak RSS come
   from the timing tool. RSS bytes are converted to MiB.
 - Clone timings include eligibility scanning, native cloning, output inspection,
-  and timestamp restoration. Independent output verification, fixture creation,
-  and deletion are outside the timings. Filesystem caches were not cleared.
-- Outputs were checked for matching paths, entry types, logical sizes,
-  permissions, modification times, and symlink targets. The head and tail of 64
-  sampled files were checked for matching contents.
-- Heap measurements use a separate sampling harness with default garbage
-  collection. They are not total-allocation measurements.
+  and timestamp restoration. Fixture creation and deletion are outside the
+  timings. Filesystem caches were not cleared.
+- Outputs are checked by the tests instead: the libraries' results match the Go
+  implementation's on random trees, and the e2e tests check the CLI on APFS,
+  XFS, and Btrfs.
 
 ## Run benchmarks
 
