@@ -6,5 +6,5 @@ project="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/clonetree-apfs-e2e.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 
-CLONETREE_E2E_ROOT="$work" CLONETREE_E2E_FS=apfs GOWORK=off \
+CLONETREE_E2E_ROOT="$work" CLONETREE_E2E_FS=apfs \
   go -C "$project" test -count=1 -v ./e2e

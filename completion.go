@@ -78,6 +78,6 @@ func completeSnapshotIDs(ctx context.Context, cmd *cli.Command) {
 		return
 	}
 	for _, s := range snapshots {
-		fmt.Fprintln(cmd.Root().Writer, s.id)
+		fmt.Fprintln(cmd.Root().Writer, s.Id)
 	}
 }

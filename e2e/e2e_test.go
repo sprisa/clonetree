@@ -29,7 +29,6 @@ func TestMain(m *testing.M) {
 		if err == nil {
 			binary = filepath.Join(directory, "clonetree")
 			cmd := exec.Command("go", "build", "-o", binary, "..")
-			cmd.Env = append(os.Environ(), "GOWORK=off")
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 			err = cmd.Run()
 		}

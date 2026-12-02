@@ -11,7 +11,6 @@ vars:
     sh: cat version.txt | tr -d '[:space:]'
 
 env:
-  GOWORK: 'off'
   CLONETREE_VERSION: '{{.VERSION}}'
 
 tasks:
@@ -38,6 +37,10 @@ tasks:
     cmds:
       - npx @sprisa/npmreleaser@latest build --publish
 
+  version:
+    desc: 'Set the version for the next release, for example: task version -- 1.4.0'
+    cmd: bash scripts/version.sh {{.CLI_ARGS}}
+
   update:homebrew:
     desc: Update the local Homebrew formula using the published release checksums and bottles
     cmd: node scripts/update-homebrew.mjs "{{.HOMEBREW_TAP}}" "{{.RELEASE_REPO}}"
@@ -49,14 +52,22 @@ tasks:
         msg: "GitHub CLI not found. Install it: https://cli.github.com (brew install gh)"
       - sh: gh auth status >/dev/null 2>&1
         msg: "Not logged in to GitHub CLI. Run: gh auth login"
+      - sh: bash scripts/version.sh --check
+        msg: "Run: task version -- {{.VERSION}}, and commit and push the changes"
+      - sh: gh api "repos/{{.RELEASE_REPO}}/commits/$(git rev-parse HEAD)" >/dev/null 2>&1
+        msg: "Push this commit first. The release tags it as v{{.VERSION}} and lib/v{{.VERSION}}"
     cmds:
       - task: build:go
       - node scripts/homebrew-bottles.mjs
       - task: publish:npm
       - ./scripts/release-notes.sh v{{.VERSION}} {{.RELEASE_REPO}} > ./dist/RELEASE_NOTES.md
+      # go install github.com/sprisa/clonetree@v{{.VERSION}} gets the library
+      # at lib/v{{.VERSION}}, on the same commit.
+      - gh api "repos/{{.RELEASE_REPO}}/git/refs" -f ref=refs/tags/lib/v{{.VERSION}} -f sha="$(git rev-parse HEAD)" >/dev/null
       - >-
         gh release create v{{.VERSION}}
         --repo {{.RELEASE_REPO}}
+        --target "$(git rev-parse HEAD)"
         --title "v{{.VERSION}}"
         --notes-file ./dist/RELEASE_NOTES.md
         ./dist/*.tar.gz ./dist/*.zip ./dist/checksums.txt
