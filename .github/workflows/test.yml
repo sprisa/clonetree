@@ -15,39 +15,65 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  linux:
-    name: Linux XFS and Btrfs e2e
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+  # Builds the release archives, Homebrew bottles and npm packages as
+  # `task release` does, without publishing them. The tests below run the
+  # archive's binary, so they test what users download.
+  packages:
+    name: Build packages
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      GOWORK: 'off'
     steps:
       - uses: actions/checkout@v4
-      - name: Load native filesystem drivers
-        run: sudo modprobe -a loop xfs btrfs
-      - name: Build Ubuntu test container
-        run: docker build -f e2e/Dockerfile -t clonetree-e2e .
-      - name: Run native filesystem tests
-        run: docker run --rm --privileged clonetree-e2e
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read the version
+        run: echo "CLONETREE_VERSION=$(tr -d '[:space:]' < version.txt)" >> "$GITHUB_ENV"
+      - name: Build release archives
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --snapshot --clean
+      - name: Build Homebrew bottles
+        run: node scripts/homebrew-bottles.mjs
+      - name: Build npm packages
+        run: |
+          npx --yes @sprisa/npmreleaser@latest build
+          mkdir dist/npm-packs
+          for package in dist/npm/*/; do
+            (cd "$package" && npm pack --silent --pack-destination ../../npm-packs)
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            dist/*.tar.gz
+            dist/npm-packs/*.tgz
+          if-no-files-found: error
 
-  libraries:
-    name: Zig libraries on ${{ matrix.os }}
+  test:
+    name: Test on ${{ matrix.os }}
+    needs: packages
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: ubuntu-26.04
             target: x86_64-linux-musl
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-26.04-arm
             target: aarch64-linux-musl
           - os: macos-latest
             target: aarch64-macos
-          # Some of macOS's functions are different on Intel.
-          - os: macos-15-intel
-            target: x86_64-macos
-    defaults:
-      run:
-        working-directory: lib
+    env:
+      GOWORK: 'off'
     steps:
       - uses: actions/checkout@v4
       - uses: mlugg/setup-zig@v2
@@ -56,40 +82,74 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Check formatting
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Unpack this platform's release binary
+        run: |
+          arch=$(uname -m | sed 's/aarch64/arm64/')
+          mkdir "$RUNNER_TEMP/release"
+          tar -xzf "dist/clonetree_$(uname -s)_$arch.tar.gz" -C "$RUNNER_TEMP/release" clonetree
+          echo "CLONETREE_E2E_BINARY=$RUNNER_TEMP/release/clonetree" >> "$GITHUB_ENV"
+
+      - name: Check Zig formatting
+        working-directory: lib
         run: zig fmt --check .
-      - name: Build
+      - name: Build the Zig libraries
+        working-directory: lib
         run: zig build install build-tests -Dtarget=${{ matrix.target }} --release=safe
-      - name: Test on XFS and Btrfs
+
+      - name: Install filesystem tools
         if: runner.os == 'Linux'
+        run: |
+          sudo modprobe -a loop xfs btrfs
+          for tool in mkfs.xfs mkfs.btrfs mkfs.ext4 filefrag; do
+            command -v "$tool" > /dev/null && continue
+            sudo apt-get update -qq
+            sudo apt-get install -yqq --no-install-recommends xfsprogs btrfs-progs e2fsprogs
+            break
+          done
+      - name: Test the libraries on XFS and Btrfs
+        if: runner.os == 'Linux'
+        working-directory: lib
         env:
           CGO_ENABLED: '0'
-          GOWORK: 'off'
         run: |
           go test -c -o zig-out/bin/test-go-clonefile ./clonefile
           go test -c -o zig-out/bin/test-go-clonetree ./clonetree
-          sudo modprobe -a loop xfs btrfs
           sudo bash testing/linux.sh zig-out/bin/test-*
-      - name: Test on APFS
+      - name: Test the CLI on XFS and Btrfs
+        if: runner.os == 'Linux'
+        run: |
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/clonetree-e2e.test" ./e2e
+          sudo env CLONETREE_E2E_BINARY="$CLONETREE_E2E_BINARY" \
+            CLONETREE_E2E_TEST_BINARY="$RUNNER_TEMP/clonetree-e2e.test" bash e2e/linux.sh
+
+      - name: Test the libraries on APFS
         if: runner.os == 'macOS'
         run: |
           hdiutil create -quiet -size 20m -fs HFS+ -volname other "$RUNNER_TEMP/other.dmg"
           hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/other" "$RUNNER_TEMP/other.dmg"
           export CLONEFILE_TEST_OTHER="$RUNNER_TEMP/other"
-          zig-out/bin/test-clonefile
-          zig-out/bin/test-clonetree
-          CLONETREE_TEST_REQUIRE=1 GOWORK=off go test -count=1 ./...
-
-  macos:
-    name: macOS APFS e2e
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Unit and race tests
-        run: GOWORK=off go test -race ./...
-      - name: Run native APFS tests
+          lib/zig-out/bin/test-clonefile
+          lib/zig-out/bin/test-clonetree
+      - name: Go unit and race tests
+        if: runner.os == 'macOS'
+        run: CLONETREE_TEST_REQUIRE=1 go test -race ./...
+      - name: Test the CLI on APFS
+        if: runner.os == 'macOS'
         run: bash e2e/macos.sh
+
+      # Linux runner images that have Homebrew do not put it on PATH.
+      - name: Find Homebrew
+        if: runner.os == 'Linux'
+        run: |
+          if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+            echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+          fi
+      - name: Install and run each package
+        run: bash scripts/smoke-packages.sh dist

@@ -4,7 +4,7 @@
 #
 #   cd lib
 #   zig build build-tests -Doptimize=safe -Dtarget=aarch64-linux-musl
-#   docker run --rm --privileged -v "$PWD:/lib-src:ro" ubuntu:24.04 \
+#   docker run --rm --privileged -v "$PWD:/lib-src:ro" ubuntu:26.04 \
 #     bash -c 'bash /lib-src/testing/linux.sh /lib-src/zig-out/bin/test-*'
 #
 # It also runs tests of the Go packages, if built there first:

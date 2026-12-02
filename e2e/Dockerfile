@@ -7,7 +7,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOWORK=off go build -trimpath -o /out/clonetree . \
     && CGO_ENABLED=0 GOWORK=off go test -c -o /out/clonetree-e2e.test ./e2e
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
        xfsprogs btrfs-progs util-linux e2fsprogs \

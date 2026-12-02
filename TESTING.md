@@ -78,6 +78,28 @@ they do if `TMPDIR` is on a filesystem that cannot clone. With
 `CLONETREE_TEST_REQUIRE` set, they fail instead. `linux.sh` sets both, and can
 run them too.
 
+## Release packages
+
+CI builds the release archives, Homebrew bottles and npm packages as
+`task release` does, without publishing them. The CLI's e2e tests run the
+archive's binary. On Linux amd64 and arm64 and on Apple Silicon Macs, CI then
+installs each package and runs `clonetree help` and `clonetree --version`.
+
+To run the same check locally, build the packages and run the script:
+
+```sh
+export GOWORK=off CLONETREE_VERSION=$(tr -d '[:space:]' < version.txt)
+goreleaser release --snapshot --clean
+node scripts/homebrew-bottles.mjs
+npx @sprisa/npmreleaser@latest build
+mkdir dist/npm-packs
+for package in dist/npm/*/; do (cd "$package" && npm pack --pack-destination ../../npm-packs); done
+bash scripts/smoke-packages.sh dist
+```
+
+This replaces `dist/`. With Homebrew, the script pours this machine's bottle from
+a temporary local tap, and then removes it.
+
 ## UI layout tests
 
 Live progress is tested the way a person sees it. `TestLiveLayoutIsStable` (in
