@@ -325,4 +325,4 @@ discover the original parent repository.
 
 Licensed under [MPL 2.0](LICENSE).
 
-<img src="https://analytics.sprisa.com/p/Asts1wWV5" alt="" width="1" height="1">
+<img src="https://pl.sprisa.com/Asts1wWV5" alt="" width="1" height="1">

@@ -55,6 +55,29 @@ bash e2e/macos.sh
 This uses a temporary directory on the host and verifies it is APFS. APFS tests
 run directly on macOS; there is no Linux-container APFS job.
 
+## Zig libraries
+
+The tests in `lib/clonefile/test` and `lib/clonetree/test` need Zig 0.17. On
+macOS:
+
+```sh
+cd lib
+zig build test --release=safe
+zig build test --release=safe -Dtarget=x86_64-macos # with Rosetta
+```
+
+The tests work in `lib/.zig-cache`, which has to be on a filesystem that can
+clone. Set `CLONEFILE_TEST_OTHER` to a directory on another filesystem, which
+cannot, to also test cloning from and to one.
+
+[`lib/testing/linux.sh`](lib/testing/linux.sh) runs them on new XFS and Btrfs
+images, as root and as a user. Its first lines show how to run it in Docker.
+
+The Go packages' tests run with the unit tests, above. They skip most of what
+they do if `TMPDIR` is on a filesystem that cannot clone. With
+`CLONETREE_TEST_REQUIRE` set, they fail instead. `linux.sh` sets both, and can
+run them too.
+
 ## UI layout tests
 
 Live progress is tested the way a person sees it. `TestLiveLayoutIsStable` (in
