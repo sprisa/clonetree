@@ -17,7 +17,7 @@ cp -R "$cache" "$CLONETREE_DEMO/cache-before"
 vhs docs/demo/demo.tape
 # Reject recordings whose live frames jump: the same layout rules as the
 # pseudo-terminal test in e2e/layout_test.go.
-CLONETREE_UI_FRAMES="$PWD/docs/demo/.frames/demo.txt" GOWORK=off \
+CLONETREE_UI_FRAMES="$PWD/docs/demo/.frames/demo.txt" \
 	go test -count=1 -run '^TestRecordedFramesAreStable$' ./e2e
 # The social tape runs after the demo, so my-feature is listed too.
 vhs docs/demo/social.tape

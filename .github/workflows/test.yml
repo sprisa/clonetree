@@ -64,7 +64,6 @@ jobs:
         if: runner.os == 'Linux'
         env:
           CGO_ENABLED: '0'
-          GOWORK: 'off'
         run: |
           go test -c -o zig-out/bin/test-go-clonefile ./clonefile
           go test -c -o zig-out/bin/test-go-clonetree ./clonetree
@@ -78,7 +77,7 @@ jobs:
           export CLONEFILE_TEST_OTHER="$RUNNER_TEMP/other"
           zig-out/bin/test-clonefile
           zig-out/bin/test-clonetree
-          CLONETREE_TEST_REQUIRE=1 GOWORK=off go test -count=1 ./...
+          CLONETREE_TEST_REQUIRE=1 go test -count=1 ./...
 
   macos:
     name: macOS APFS e2e
@@ -90,6 +89,6 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Unit and race tests
-        run: GOWORK=off go test -race ./...
+        run: go test -race ./... ./lib/...
       - name: Run native APFS tests
         run: bash e2e/macos.sh

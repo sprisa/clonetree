@@ -21,8 +21,8 @@ banner() {
 	printf '\n\033[1;38;2;75;60;50mclonetree\033[0m\n\033[38;2;101;116;93mCopy your repo, node_modules and all, in seconds.\033[0m\n\033[38;2;128;107;88mOnly changes take up disk space.\033[0m\n\n'
 }
 SH
-GOWORK=off go build -trimpath -o "$CLONETREE_DEMO/bin/clonetree" .
-GOWORK=off go run ./docs/demo/fixture "$CLONETREE_DEMO/acme-app" 900
+go build -trimpath -o "$CLONETREE_DEMO/bin/clonetree" .
+go run ./docs/demo/fixture "$CLONETREE_DEMO/acme-app" 900
 
 (
 	cd "$CLONETREE_DEMO/acme-app"
