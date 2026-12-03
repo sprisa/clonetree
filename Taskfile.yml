@@ -39,6 +39,12 @@ tasks:
       # cargo counts the libraries, which git ignores, as uncommitted.
       - cd lib/rust && cargo publish --workspace --allow-dirty
 
+  publish:node:
+    desc: Publish the Node packages to npm
+    cmds:
+      - cd lib && zig build node
+      - for package in lib/node/*/; do (cd "$package" && npm publish); done
+
   update:homebrew:
     desc: Update the local Homebrew formula for the release in dist/
     cmd: node scripts/update-homebrew.mjs "{{.HOMEBREW_TAP}}" "{{.RELEASE_REPO}}"
@@ -81,6 +87,7 @@ tasks:
     cmds:
       - task: publish:npm
       - task: publish:crates
+      - task: publish:node
       - ./scripts/release-notes.sh v{{.VERSION}} {{.RELEASE_REPO}} > ./dist/RELEASE_NOTES.md
       - >-
         gh release create v{{.VERSION}}

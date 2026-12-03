@@ -1,7 +1,7 @@
 # clonetree libraries
 
 The clonetree CLI is built on two libraries, libclonefile and libclonetree. You
-can use them in your own programs, from Go, Zig or Rust, to make the same
+can use them in your own programs, from Go, Zig, Rust or Node, to make the same
 copy-on-write clones and snapshots without running the CLI.
 
 ## Contents
@@ -13,6 +13,7 @@ copy-on-write clones and snapshots without running the CLI.
 - [Go](#go)
 - [Zig](#zig)
 - [Rust](#rust)
+- [Node](#node)
 
 ## What the libraries do
 
@@ -150,7 +151,8 @@ There is a crate for each library:
 [`libclonetree`](https://crates.io/crates/libclonetree).
 
 ```sh
-cargo add clonefile libclonetree
+cargo add clonefile
+cargo add libclonetree
 ```
 
 Your code refers to `libclonetree` as `clonetree`:
@@ -185,3 +187,51 @@ Notes:
 - Errors convert to `std::io::Error`. libclonetree's errors also have the path
   that failed.
 - They need Rust 1.88 or later.
+
+## Node
+
+There is a package for each library:
+[`@clonetree/clonefile`](https://www.npmjs.com/package/@clonetree/clonefile)
+and [`@clonetree/clonetree`](https://www.npmjs.com/package/@clonetree/clonetree).
+They work in Node and Bun, have no dependencies, and installing them needs no
+build tools.
+
+```sh
+npm install @clonetree/clonefile
+npm install @clonetree/clonetree
+```
+
+`new` and `delete` are reserved words in JavaScript, so import
+`@clonetree/clonetree` as a namespace:
+
+```js
+import { clone } from '@clonetree/clonefile'
+import * as clonetree from '@clonetree/clonetree'
+
+// Clone one file or directory. The copies share their data until either one changes.
+await clone('src', 'src-copy')
+
+// Snapshot the current directory into clonetree/feature.clonetree.
+const created = await clonetree.new('.', 'feature')
+
+// List, measure and delete snapshots.
+const snapshots = await clonetree.list('.')
+const infos = await clonetree.info('.')
+await clonetree.delete('.', 'feature')
+```
+
+Every function returns a promise, and runs on a thread of its own, so it
+doesn't block the event loop. `new`, `info` and `delete` take an `onProgress`
+callback, and an `AbortSignal` that cancels them. If they fail, they reject
+with an `Error` whose `code` is the error's name, such as `'PathAlreadyExists'`.
+Their TypeScript types document every function and error:
+
+- [`@clonetree/clonefile`](node/clonefile/index.d.ts)
+- [`@clonetree/clonetree`](node/clonetree/index.d.ts)
+
+Notes:
+
+- The packages include the addons, built for macOS and Linux on x86_64 and
+  arm64, with glibc or musl. On other platforms, every function rejects with
+  `'OperationUnsupported'`.
+- They need Node 20 or later, or Bun.

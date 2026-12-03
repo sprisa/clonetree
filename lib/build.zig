@@ -66,6 +66,40 @@ pub fn build(b: *std.Build) void {
         }
     }
 
+    // The Node packages' addons, from each library's node.zig, in
+    // node/<package>/prebuilds/<platform>/. The runtime that loads one provides
+    // the Node-API functions that it calls.
+    const node = b.step("node", "Build the Node packages' addons");
+    const import_napi: std.Build.Module.Import = .{
+        .name = "napi",
+        .module = b.createModule(.{ .root_source_file = b.path("node/napi.zig") }),
+    };
+    for ([_]NodePackage{
+        .{ .name = "clonefile", .root = "clonefile/node.zig", .imports = &.{import_napi} },
+        .{ .name = "clonetree", .root = "clonetree/node.zig", .imports = &.{ import_napi, import_clonefile, import_stack_probe } },
+    }) |package| {
+        const step = b.step(b.fmt("node-{s}", .{package.name}), b.fmt("Build the {s} Node package's addons", .{package.name}));
+        node.dependOn(step);
+        const update = b.addUpdateSourceFiles();
+        step.dependOn(&update.step);
+        for (node_targets) |t| {
+            const addon = b.addLibrary(.{
+                .name = package.name,
+                .linkage = .dynamic,
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path(package.root),
+                    .imports = package.imports,
+                    .target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = t.zig }) catch unreachable),
+                    .optimize = .ReleaseSafe,
+                    .link_libc = true,
+                    .strip = true,
+                }),
+            });
+            addon.linker_allow_shlib_undefined = true;
+            update.addCopyFileToSource(addon.getEmittedBin(), b.fmt("node/{s}/prebuilds/{s}/{s}.node", .{ package.name, t.node, package.name }));
+        }
+    }
+
     const sandbox = b.createModule(.{ .root_source_file = b.path("testing/sandbox.zig") });
     const import_sandbox: std.Build.Module.Import = .{ .name = "sandbox", .module = sandbox };
     // How libclonefile's tests check that clones share data.
@@ -112,6 +146,25 @@ const rust_targets = [_]struct { zig: []const u8, rust: []const u8 }{
     .{ .zig = "x86_64-linux-gnu", .rust = "x86_64-unknown-linux-gnu" },
     .{ .zig = "aarch64-linux-musl", .rust = "aarch64-unknown-linux-musl" },
     .{ .zig = "x86_64-linux-musl", .rust = "x86_64-unknown-linux-musl" },
+};
+
+/// Where the Node packages have addons, as Zig and Node name them. Node's are
+/// process.platform-process.arch, with -musl for musl's. glibc 2.28 is in
+/// Debian 10 and RHEL 8, as Node 18 needs.
+const node_targets = [_]struct { zig: []const u8, node: []const u8 }{
+    .{ .zig = "aarch64-macos.13.0", .node = "darwin-arm64" },
+    .{ .zig = "x86_64-macos.13.0", .node = "darwin-x64" },
+    .{ .zig = "aarch64-linux-gnu.2.28", .node = "linux-arm64" },
+    .{ .zig = "x86_64-linux-gnu.2.28", .node = "linux-x64" },
+    .{ .zig = "aarch64-linux-musl", .node = "linux-arm64-musl" },
+    .{ .zig = "x86_64-linux-musl", .node = "linux-x64-musl" },
+};
+
+const NodePackage = struct {
+    /// Its directory in node/, and its addon's name.
+    name: []const u8,
+    root: []const u8,
+    imports: []const std.Build.Module.Import,
 };
 
 const Crate = struct {
