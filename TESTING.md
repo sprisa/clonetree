@@ -98,6 +98,23 @@ Their `build.rs` builds their libraries from the Zig code, into
 `lib/rust/*/native`, so they need Zig 0.17. `linux.sh` runs the tests that
 `cargo test --no-run` builds.
 
+The Node packages in `lib/node` test their addons, which `zig build node` builds
+into each package's `prebuilds`. Build them again after changing the Zig code:
+
+```sh
+cd lib
+zig build node
+node --test node/*/*.test.js
+```
+
+`linux.sh` takes the test files like test binaries, and runs them with `node`.
+CI runs them on glibc, and in Alpine for musl:
+
+```sh
+docker run --rm --privileged -v "$PWD:/lib-src:ro" node:22-alpine \
+  sh -c 'apk add -q bash && bash /lib-src/testing/linux.sh /lib-src/node/*/*.test.js'
+```
+
 ## UI layout tests
 
 Live progress is tested the way a person sees it. `TestLiveLayoutIsStable` (in

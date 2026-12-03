@@ -7,6 +7,8 @@
 #   docker run --rm --privileged -v "$PWD:/lib-src:ro" ubuntu:26.04 \
 #     bash -c 'bash /lib-src/testing/linux.sh /lib-src/zig-out/bin/test-*'
 #
+# It runs on Alpine too, which has musl, with bash installed first.
+#
 # It also runs tests of the Go packages, if built there first:
 #
 #   CGO_ENABLED=0 GOOS=linux go test -c -o zig-out/bin/test-go-clonetree ./clonetree
@@ -15,9 +17,13 @@ set -euo pipefail
 tests=()
 for test in "$@"; do tests+=("$(realpath "$test")"); done
 if ! (command -v mkfs.xfs && command -v mkfs.btrfs && command -v mkfs.ext4) >/dev/null; then
-  apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
-    xfsprogs btrfs-progs e2fsprogs util-linux >/dev/null
+  if command -v apk >/dev/null; then
+    apk add -q xfsprogs btrfs-progs e2fsprogs setpriv
+  else
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
+      xfsprogs btrfs-progs e2fsprogs util-linux >/dev/null
+  fi
 fi
 
 work=$(mktemp -d)
@@ -31,6 +37,20 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+
+# Node tests run from a copy of their package in $work, which every user can
+# read. As a user, Node could not find them in GitHub's checkout.
+for i in "${!tests[@]}"; do
+  [[ ${tests[$i]} == *.js ]] || continue
+  package=$(dirname "${tests[$i]}")
+  copy=$work/node/$(basename "$package")
+  if [[ ! -d $copy ]]; then
+    mkdir -p "$work/node"
+    cp -R "$package" "$copy"
+    chmod -R a+rX "$work/node"
+  fi
+  tests[i]=$copy/$(basename "${tests[$i]}")
+done
 
 # A container's /dev has a fixed set of loop devices, which others may be using.
 for i in $(seq 0 63); do
@@ -61,8 +81,11 @@ for filesystem in xfs btrfs; do
         cd "$work/$filesystem/$user"
         # Go's tests use TMPDIR. They must not be skipped for not cloning.
         export TMPDIR=$PWD CLONETREE_TEST_REQUIRE=1
+        # Node runs the Node tests, so that they do not depend on their #! line.
+        run=("$test")
+        [[ $test == *.js ]] && run=(node "$test")
         CLONEFILE_TEST_OTHER=$work/ext4 setpriv --reuid "$user" --regid "$user" \
-          --clear-groups "$test"
+          --clear-groups "${run[@]}"
       ) || failed=1
     done
   done

@@ -100,6 +100,13 @@ jobs:
       - name: Use the Zig package from another project
         working-directory: lib/testing/package
         run: zig build run
+      - name: Build the Node packages' addons
+        working-directory: lib
+        run: zig build node
+      - name: Check the Node packages
+        if: matrix.os == 'ubuntu-26.04'
+        working-directory: lib/node
+        run: for package in */; do (cd "$package" && npm pack --dry-run); done
       # Their build.rs builds their libraries. cargo package then builds them
       # from what they would publish, which includes the libraries, so it
       # counts them as uncommitted.
@@ -141,7 +148,14 @@ jobs:
         run: |
           go test -c -o zig-out/bin/test-go-clonefile ./clonefile
           go test -c -o zig-out/bin/test-go-clonetree ./clonetree
-          sudo bash testing/linux.sh zig-out/bin/test-*
+          # The Node tests need node on PATH, which sudo resets.
+          sudo env "PATH=$PATH" bash testing/linux.sh zig-out/bin/test-* node/*/*.test.js
+      - name: Test the Node packages with musl, on XFS and Btrfs
+        if: runner.os == 'Linux'
+        working-directory: lib
+        run: |
+          docker run --rm --privileged -v "$PWD:/lib-src:ro" node:22-alpine \
+            sh -c 'apk add -q bash && bash /lib-src/testing/linux.sh /lib-src/node/*/*.test.js'
       - name: Test the CLI on XFS and Btrfs
         if: runner.os == 'Linux'
         run: |
@@ -164,6 +178,9 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: lib/rust
         run: CLONETREE_TEST_REQUIRE=1 cargo test
+      - name: Node tests
+        if: runner.os == 'macOS'
+        run: CLONETREE_TEST_REQUIRE=1 node --test lib/node/*/*.test.js
       - name: Test the CLI on APFS
         if: runner.os == 'macOS'
         run: bash e2e/macos.sh

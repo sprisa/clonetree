@@ -1,0 +1,43 @@
+{
+  "name": "@clonetree/clonefile",
+  "version": "1.4.1",
+  "description": "Copy-on-write clones of files and directories, on macOS (APFS) and on Linux filesystems with reflinks (XFS, Btrfs)",
+  "keywords": [
+    "apfs",
+    "btrfs",
+    "clone",
+    "copy-on-write",
+    "reflink",
+    "xfs"
+  ],
+  "homepage": "https://github.com/sprisa/clonetree/tree/main/lib/node/clonefile",
+  "bugs": {
+    "url": "https://github.com/sprisa/clonetree/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sprisa/clonetree.git",
+    "directory": "lib/node/clonefile"
+  },
+  "license": "MPL-2.0",
+  "author": "Gabriel Meola <banter@gabe.mx>",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "addon.js",
+    "prebuilds"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
