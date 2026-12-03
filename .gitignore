@@ -8,3 +8,5 @@ lib/rust/target/
 lib/rust/Cargo.lock
 lib/rust/*/native/
 lib/node/*/prebuilds/
+lib/python/*/libs/
+__pycache__/

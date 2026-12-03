@@ -1,7 +1,7 @@
 # clonetree libraries
 
 The clonetree CLI is built on two libraries, libclonefile and libclonetree. You
-can use them in your own programs, from Go, Zig, Rust or Node, to make the same
+can use them in your own programs, from Go, Zig, Rust, Node or Python, to make the same
 copy-on-write clones and snapshots without running the CLI.
 
 ## Contents
@@ -14,6 +14,7 @@ copy-on-write clones and snapshots without running the CLI.
 - [Zig](#zig)
 - [Rust](#rust)
 - [Node](#node)
+- [Python](#python)
 
 ## What the libraries do
 
@@ -235,3 +236,48 @@ Notes:
   arm64, with glibc or musl. On other platforms, every function rejects with
   `'OperationUnsupported'`.
 - They need Node 20 or later, or Bun.
+
+## Python
+
+There is a package for each library:
+[`clonefile`](https://pypi.org/project/clonefile/) and
+[`clonetree`](https://pypi.org/project/clonetree/). They have no dependencies,
+and installing them needs no build tools.
+
+```sh
+pip install clonefile
+pip install clonetree
+```
+
+```python
+import clonefile
+import clonetree
+
+# Clone one file or directory. The copies share their data until either one changes.
+clonefile.clone("src", "src-copy")
+
+# Snapshot the current directory into clonetree/feature.clonetree.
+created = clonetree.new(".", "feature")
+
+# List, measure and delete snapshots.
+snapshots = clonetree.list(".")
+infos = clonetree.info(".")
+clonetree.delete(".", "feature")
+```
+
+The functions return once they are done, and let other Python threads run
+meanwhile. `new`, `info` and `delete` take a `progress` callback, and a
+`clonetree.Cancel` that stops them from another thread. Ctrl-C stops them too.
+If they fail, they raise an `OSError` whose `code` is the error's name, such
+as `"PathAlreadyExists"`. Their docstrings and type hints document every
+function and error:
+
+- [`clonefile`](python/clonefile/clonefile/__init__.py)
+- [`clonetree`](python/clonetree/clonetree/__init__.py)
+
+Notes:
+
+- pip installs the wheel for your platform, which includes the library, built
+  for macOS and Linux on x86_64 and arm64, with glibc or musl. On other
+  platforms, every function raises with code `"OperationUnsupported"`.
+- They need Python 3.11 or later.

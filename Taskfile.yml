@@ -45,6 +45,14 @@ tasks:
       - cd lib && zig build node
       - for package in lib/node/*/; do (cd "$package" && npm publish); done
 
+  publish:python:
+    desc: Publish the Python packages to PyPI
+    cmds:
+      - cd lib && zig build python
+      - rm -rf lib/python/dist && python3 lib/python/wheels.py
+      # twine reads the PyPI token from ~/.pypirc, or TWINE_PASSWORD.
+      - uvx twine upload --non-interactive lib/python/dist/*
+
   update:homebrew:
     desc: Update the local Homebrew formula for the release in dist/
     cmd: node scripts/update-homebrew.mjs "{{.HOMEBREW_TAP}}" "{{.RELEASE_REPO}}"
@@ -58,6 +66,10 @@ tasks:
         msg: "Not logged in to GitHub CLI. Run: gh auth login"
       - sh: npm whoami >/dev/null 2>&1
         msg: "Not logged in to npm, or the login expired. Run: npm login"
+      - sh: test -n "$TWINE_PASSWORD" || grep -qs '^password' "$HOME/.pypirc"
+        msg: "No PyPI token. Put one in ~/.pypirc, as password under [pypi] with username __token__"
+      - sh: command -v uvx >/dev/null
+        msg: "uv not found, which publishes to PyPI. Install it: brew install uv"
       - sh: test -n "$CARGO_REGISTRY_TOKEN" || grep -qs '^token' "${CARGO_HOME:-$HOME/.cargo}/credentials.toml"
         msg: "Not logged in to crates.io. Run: cargo login"
     cmds:
@@ -84,10 +96,15 @@ tasks:
         msg: "dist/ is missing. Run: task build:go && node scripts/homebrew-bottles.mjs"
       - sh: npm whoami >/dev/null 2>&1
         msg: "Not logged in to npm, or the login expired. Run: npm login"
+      - sh: test -n "$TWINE_PASSWORD" || grep -qs '^password' "$HOME/.pypirc"
+        msg: "No PyPI token. Put one in ~/.pypirc, as password under [pypi] with username __token__"
+      - sh: command -v uvx >/dev/null
+        msg: "uv not found, which publishes to PyPI. Install it: brew install uv"
     cmds:
       - task: publish:npm
       - task: publish:crates
       - task: publish:node
+      - task: publish:python
       - ./scripts/release-notes.sh v{{.VERSION}} {{.RELEASE_REPO}} > ./dist/RELEASE_NOTES.md
       - >-
         gh release create v{{.VERSION}}

@@ -100,6 +100,37 @@ pub fn build(b: *std.Build) void {
         }
     }
 
+    // The Python packages' shared libraries, with what each library's c.zig
+    // exports, which they call with ctypes, in
+    // python/<package>/libs/<wheel tag>/. python/wheels.py packs each into the
+    // wheel for its platform.
+    const python = b.step("python", "Build the Python packages' libraries");
+    for ([_]Crate{
+        .{ .dir = "clonefile", .lib = "clonefile", .root = "clonefile/c.zig", .imports = &.{import_stack_probe} },
+        .{ .dir = "clonetree", .lib = "clonetree", .root = "clonetree/c.zig", .imports = &.{ import_clonefile, import_stack_probe } },
+    }) |package| {
+        const step = b.step(b.fmt("python-{s}", .{package.dir}), b.fmt("Build the {s} Python package's libraries", .{package.dir}));
+        python.dependOn(step);
+        const update = b.addUpdateSourceFiles();
+        step.dependOn(&update.step);
+        for (python_targets) |t| {
+            const lib = b.addLibrary(.{
+                .name = package.lib,
+                .linkage = .dynamic,
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path(package.root),
+                    .imports = package.imports,
+                    .target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = t.zig }) catch unreachable),
+                    .optimize = .ReleaseSafe,
+                    .link_libc = true,
+                    .strip = true,
+                }),
+            });
+            const ext = if (std.mem.indexOf(u8, t.zig, "macos") != null) "dylib" else "so";
+            update.addCopyFileToSource(lib.getEmittedBin(), b.fmt("python/{s}/libs/{s}/lib{s}.{s}", .{ package.dir, t.wheel, package.lib, ext }));
+        }
+    }
+
     const sandbox = b.createModule(.{ .root_source_file = b.path("testing/sandbox.zig") });
     const import_sandbox: std.Build.Module.Import = .{ .name = "sandbox", .module = sandbox };
     // How libclonefile's tests check that clones share data.
@@ -158,6 +189,18 @@ const node_targets = [_]struct { zig: []const u8, node: []const u8 }{
     .{ .zig = "x86_64-linux-gnu.2.28", .node = "linux-x64" },
     .{ .zig = "aarch64-linux-musl", .node = "linux-arm64-musl" },
     .{ .zig = "x86_64-linux-musl", .node = "linux-x64-musl" },
+};
+
+/// Where the Python packages have libraries, as Zig names them and as wheel
+/// platform tags do: manylinux_2_28 needs glibc 2.28, and musllinux_1_2 musl
+/// 1.2.
+const python_targets = [_]struct { zig: []const u8, wheel: []const u8 }{
+    .{ .zig = "aarch64-macos.13.0", .wheel = "macosx_13_0_arm64" },
+    .{ .zig = "x86_64-macos.13.0", .wheel = "macosx_13_0_x86_64" },
+    .{ .zig = "aarch64-linux-gnu.2.28", .wheel = "manylinux_2_28_aarch64" },
+    .{ .zig = "x86_64-linux-gnu.2.28", .wheel = "manylinux_2_28_x86_64" },
+    .{ .zig = "aarch64-linux-musl", .wheel = "musllinux_1_2_aarch64" },
+    .{ .zig = "x86_64-linux-musl", .wheel = "musllinux_1_2_x86_64" },
 };
 
 const NodePackage = struct {
