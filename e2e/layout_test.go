@@ -181,10 +181,32 @@ func TestLiveLayoutIsStable(t *testing.T) {
 	success(t, source, "--no-progress", "new", "two")
 	success(t, source, "--no-progress", "new", "three")
 	record("info") // Counts only: no estimates yet.
-	// Fast filesystems measure this small tree in a few frames; one with a bar
-	// shows the estimate path rendered.
-	if frames := record("info"); withBar(frames) < 1 {
-		t.Fatal("info with estimates showed no progress bar")
+	// Now info has estimates, and shows a bar while it measures. It redraws
+	// every 100ms, so a filesystem that measures these snapshots faster than
+	// that never draws one. Grow one snapshot until info takes long enough.
+	// Empty files add entries without using data blocks.
+	more := filepath.Join(source, "clonetree", "one.clonetree", "more")
+	for added := 0; ; {
+		if frames := record("info"); withBar(frames) > 0 {
+			break
+		}
+		if added >= 400_000 {
+			t.Fatalf("info with estimates showed no progress bar, even with %d more entries", added)
+		}
+		n := max(added, 50_000)
+		for i := added; i < added+n; i++ {
+			directory := filepath.Join(more, fmt.Sprint(i/1000))
+			if i%1000 == 0 {
+				if err := os.MkdirAll(directory, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(directory, fmt.Sprint(i)), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		added += n
+		t.Logf("info drew no progress bar; added %d entries to snapshot one", added)
 	}
 	record("ls")
 	record("delete", "two") // Live count with an estimate from the info runs above.
