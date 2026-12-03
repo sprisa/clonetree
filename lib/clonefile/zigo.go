@@ -4,7 +4,6 @@ package clonefile
 
 import (
 	"runtime"
-	"unsafe"
 
 	"github.com/sprisa/clonetree/lib/__zigo__/zig"
 	"github.com/sprisa/clonetree/lib/clonefile/__zigo__"
@@ -85,13 +84,13 @@ const (
 // in turn, and fails if it finds anything other than regular files,
 // directories and symlinks. Changes made to src during a Linux clone may or
 // may not be included.
-func Clone(src, dst string) error {
+func Clone[T1, T2 ~string | ~[]byte](src T1, dst T2) error {
 	if !zigoLib.Available() {
 		return zig.ErrUnsupported
 	}
 	// Regular path: on linux/amd64, it calls clonefile.clone, which is
 	// unbounded: it makes a system call.
-	zigoR := zigoLib.Call4(__zigo__.Fn_clone, zig.Ptr(unsafe.Pointer(unsafe.StringData(src))), uintptr(len(src)), zig.Ptr(unsafe.Pointer(unsafe.StringData(dst))), uintptr(len(dst)))
+	zigoR := zigoLib.Call4(__zigo__.Fn_clone, zig.Ptr(zig.TextData(src)), uintptr(len(src)), zig.Ptr(zig.TextData(dst)), uintptr(len(dst)))
 	runtime.KeepAlive(src)
 	runtime.KeepAlive(dst)
 	return zig.ErrorNamed(zigoR)

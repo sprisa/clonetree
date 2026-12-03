@@ -142,7 +142,16 @@ func (l *Library) mapImage() (_ []byte, err error) {
 	if err := l.prepareImage(mem, imports); err != nil {
 		return nil, err
 	}
-	for _, s := range img.Segments {
+	for i := 0; i < len(img.Segments); {
+		// The parts of a segment follow each other, with its permissions.
+		s := img.Segments[i]
+		for i++; i < len(img.Segments); i++ {
+			next := img.Segments[i]
+			if next.Start != s.End || next.Writable != s.Writable || next.Executable != s.Executable {
+				break
+			}
+			s.End = next.End
+		}
 		start := s.Start &^ (page - 1)
 		end := (s.End + page - 1) &^ (page - 1)
 		prot := syscall.PROT_READ
