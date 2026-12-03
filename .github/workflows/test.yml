@@ -93,11 +93,13 @@ jobs:
           echo "CLONETREE_E2E_BINARY=$RUNNER_TEMP/release/clonetree" >> "$GITHUB_ENV"
 
       - name: Check Zig formatting
-        working-directory: lib
-        run: zig fmt --check .
+        run: zig fmt --check build.zig build.zig.zon lib
       - name: Build the Zig libraries
         working-directory: lib
         run: zig build install build-tests -Dtarget=${{ matrix.target }} --release=safe
+      - name: Use the Zig package from another project
+        working-directory: lib/testing/package
+        run: zig build run
 
       - name: Install filesystem tools
         if: runner.os == 'Linux'
