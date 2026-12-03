@@ -26,6 +26,7 @@ starting from the files on disk rather than a commit.
   output are included alongside source files.
 - **Share file storage.** Files are separate, but their existing data is not
   copied again. More space is used as either copy changes.
+- **Use as a library.** You can call clonetree and clonefile in your own code. Same clones and snapshots as the CLI. [See the lib readme for more](lib/README.md).
 
 In our [APFS benchmark](#benchmark), a **45.6 GiB checkout** with **287,005 files**
 cloned in **8.2 seconds**.

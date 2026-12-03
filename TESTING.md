@@ -73,6 +73,14 @@ cannot, to also test cloning from and to one.
 [`lib/testing/linux.sh`](lib/testing/linux.sh) runs them on new XFS and Btrfs
 images, as root and as a user. Its first lines show how to run it in Docker.
 
+[`lib/testing/package`](lib/testing/package) uses the libraries as a Zig
+package, as another project would. To build and run it:
+
+```sh
+cd lib/testing/package
+zig build run
+```
+
 The Go packages in `lib/` are a module of their own, which `go.work` includes, so
 their tests run with the unit tests, above. They skip most of what they do if
 `TMPDIR` is on a filesystem that cannot clone. With

@@ -11,6 +11,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.9
 	github.com/charmbracelet/x/vt v0.1.1-0.20261122002409-8aab43ea2d8f
 	github.com/creack/pty v1.1.24
+	github.com/sprisa/clonetree/lib v1.4.0
 	github.com/urfave/cli/v3 v3.14.0
 	golang.org/x/sys v0.47.0
 )

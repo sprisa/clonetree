@@ -1,0 +1,14 @@
+.{
+    .name = .clonetree_package_test,
+    .version = "0.0.0",
+    .fingerprint = 0x285937643486a8e3,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .clonetree = .{ .path = "../../.." },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "main.zig",
+    },
+}

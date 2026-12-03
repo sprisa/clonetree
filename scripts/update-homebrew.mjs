@@ -1,9 +1,10 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+// Writes the Homebrew formula for the release in dist/, which `task release`
+// has just built and uploaded: the archives, and the bottles from
+// scripts/homebrew-bottles.mjs.
 const [tap, repository = 'sprisa/clonetree'] = process.argv.slice(2);
 if (!tap || !statSync(tap).isDirectory()) {
   throw new Error('Usage: node scripts/update-homebrew.mjs <homebrew-tap-directory> [owner/repo]');
@@ -11,58 +12,27 @@ if (!tap || !statSync(tap).isDirectory()) {
 const version = readFileSync(new URL('../version.txt', import.meta.url), 'utf8').trim();
 if (!version) throw new Error('version.txt must not be empty');
 
-// Read the published checksums, so rebuilding locally cannot change the formula's hashes.
-const text = execFileSync('gh', [
-  'release', 'download', `v${version}`, '--repo', repository,
-  '--pattern', 'checksums.txt', '--output', '-',
-], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
-const checksums = new Map();
-for (const line of text.split('\n')) {
-  const match = /^([a-f0-9]{64})\s+\*?(.+)$/.exec(line.trim());
-  if (match) checksums.set(match[2], match[1]);
-}
-
+const dist = new URL('../dist/', import.meta.url).pathname;
+const sha256 = (name) => createHash('sha256').update(readFileSync(join(dist, name))).digest('hex');
 const base = `https://github.com/${repository}/releases/download/v${version}`;
 
-// Hash the published bottles (see scripts/homebrew-bottles.mjs), so the
-// formula always matches what Homebrew downloads.
-const bottleNames = JSON.parse(execFileSync('gh', [
-  'release', 'view', `v${version}`, '--repo', repository, '--json', 'assets',
-], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })).assets
-  .map((asset) => asset.name)
-  .filter((name) => name.startsWith(`clonetree-${version}.`) && name.endsWith('.bottle.tar.gz'));
-const bottleDir = mkdtempSync(join(tmpdir(), 'clonetree-bottles-'));
-const bottles = [];
-try {
-  if (bottleNames.length > 0) {
-    execFileSync('gh', [
-      'release', 'download', `v${version}`, '--repo', repository, '--dir', bottleDir,
-      ...bottleNames.flatMap((name) => ['--pattern', name]),
-    ], { stdio: ['ignore', 'ignore', 'inherit'] });
-  }
-  for (const name of readdirSync(bottleDir)) {
-    const tag = name.slice(`clonetree-${version}.`.length, -'.bottle.tar.gz'.length);
-    const sha = createHash('sha256').update(readFileSync(join(bottleDir, name))).digest('hex');
-    bottles.push({ tag, sha });
-  }
-} finally {
-  rmSync(bottleDir, { recursive: true, force: true });
-}
+const bottles = readdirSync(dist)
+  .filter((name) => name.startsWith(`clonetree-${version}.`) && name.endsWith('.bottle.tar.gz'))
+  .map((name) => ({ tag: name.slice(`clonetree-${version}.`.length, -'.bottle.tar.gz'.length), sha: sha256(name) }));
+
 const platforms = [/^arm64_(?!linux$)/, /^(?!arm64_|x86_64_linux$)/, /^arm64_linux$/, /^x86_64_linux$/];
 const ordered = platforms.map((pattern) => bottles.filter(({ tag }) => pattern.test(tag)));
 if (ordered.some((matches) => matches.length !== 1)) {
-  throw new Error(`v${version} needs one bottle per platform, found: ${bottles.map(({ tag }) => tag).join(', ') || 'none'}. `
-    + '`task release` builds and uploads them.');
+  throw new Error(`dist/ needs one v${version} bottle per platform, found: ${bottles.map(({ tag }) => tag).join(', ') || 'none'}. `
+    + '`task release` builds them.');
 }
 const bottleLines = ordered.flat()
   .map(({ tag, sha }) => `    sha256 cellar: :any_skip_relocation, ${tag}: "${sha}"`)
   .join('\n');
 function platform(os, arch) {
   const asset = `clonetree_${os}_${arch}.tar.gz`;
-  const sha = checksums.get(asset);
-  if (!sha) throw new Error(`Published checksums are missing ${asset}`);
   return `      url "${base}/${asset}"
-      sha256 "${sha}"`;
+      sha256 "${sha256(asset)}"`;
 }
 
 const formula = `# typed: false
