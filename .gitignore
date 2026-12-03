@@ -4,3 +4,6 @@ docs/demo/.frames/
 docs/demo/.social.gif
 .zig-cache/
 zig-out/
+lib/rust/target/
+lib/rust/Cargo.lock
+lib/rust/*/native/

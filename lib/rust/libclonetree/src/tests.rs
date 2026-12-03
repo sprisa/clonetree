@@ -1,0 +1,274 @@
+use super::*;
+use std::{
+    fs,
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+};
+
+/// A new project in the temporary directory, which has to be on a filesystem
+/// that can clone. Where it cannot, tests that clone are skipped, unless
+/// CLONETREE_TEST_REQUIRE is set.
+struct Project(PathBuf);
+
+impl Project {
+    fn new() -> Project {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("libclonetree-test-{}-{n}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let project = Project(path);
+        project.write("README.md", "readme");
+        for i in 0..200 {
+            project.write(&format!("src/sub-{}/file-{i}", i % 10), &i.to_string());
+        }
+        project
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    fn write(&self, name: &str, data: &str) {
+        let path = self.path(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, data).unwrap();
+    }
+
+    /// Whether cloning works here.
+    fn clones(&self) -> bool {
+        match new(&self.0, "probe", NewOptions::default()) {
+            Ok(_) => {
+                delete(&self.0, "probe", DeleteOptions::default()).unwrap();
+                true
+            }
+            Err(err)
+                if err.kind() == ErrorKind::OperationUnsupported
+                    && std::env::var_os("CLONETREE_TEST_REQUIRE").is_none() =>
+            {
+                eprintln!("skipped: {} cannot clone", self.0.display());
+                false
+            }
+            Err(err) => panic!("cloning in {}: {err}", self.0.display()),
+        }
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn every_error_has_a_kind() {
+    let mut code = 1;
+    while let Some(name) = native::error_name(code) {
+        let kind = ErrorKind::named(name).unwrap_or_else(|| panic!("no ErrorKind for {name}"));
+        assert_eq!(kind.name(), name);
+        code += 1;
+    }
+    assert!(code > 20, "only {} errors", code - 1);
+}
+
+#[test]
+fn creates_lists_measures_and_deletes() {
+    let project = Project::new();
+    if !project.clones() {
+        return;
+    }
+
+    let mut reports = Vec::new();
+    let created = new(
+        &project.0,
+        "feature",
+        NewOptions {
+            progress: Some(&mut |p| reports.push(p.clone())),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let path = project.path("clonetree/feature.clonetree");
+    assert_eq!(
+        created.snapshot,
+        Snapshot {
+            id: "feature".into(),
+            path: path.clone()
+        }
+    );
+    assert_eq!(created.entries, 213); // 200 files, 10 + 1 directories, README.md and the root.
+    assert_eq!(
+        fs::read_to_string(path.join("src/sub-3/file-13")).unwrap(),
+        "13"
+    );
+    let last = reports.last().expect("no progress");
+    assert_eq!(
+        (last.cloned, last.total),
+        (created.entries, Some(created.entries))
+    );
+
+    assert_eq!(list(&project.0).unwrap(), vec![created.snapshot.clone()]);
+
+    let mut measured = Vec::new();
+    let infos = info(
+        &project.0,
+        InfoOptions {
+            progress: Some(&mut |infos| measured.push(infos.to_vec())),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(infos.len(), 1);
+    assert_eq!(infos[0].snapshot, created.snapshot);
+    assert_eq!(
+        (infos[0].state, infos[0].entries, infos[0].size),
+        (State::Done, created.entries, created.size)
+    );
+    assert_eq!(measured.last(), Some(&infos));
+    let sizes = info(
+        &project.0,
+        InfoOptions {
+            size_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(sizes[0].private_size, None);
+
+    let mut removed = 0;
+    delete(
+        &project.0,
+        "feature",
+        DeleteOptions {
+            progress: Some(&mut |n| removed = n),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        removed >= created.entries,
+        "removed {removed} of {}",
+        created.entries
+    );
+    assert!(!path.exists());
+    assert_eq!(list(&project.0).unwrap(), vec![]);
+}
+
+#[test]
+fn creates_in_another_directory() {
+    let project = Project::new();
+    if !project.clones() {
+        return;
+    }
+    let dir = project.path("elsewhere");
+    let created = new(
+        &project.0,
+        "x",
+        NewOptions {
+            dir: Some(&dir),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(created.snapshot.path, dir.join("x.clonetree"));
+    assert!(dir.join("x.clonetree/README.md").exists());
+    assert_eq!(list(&dir).unwrap(), vec![created.snapshot]);
+}
+
+#[test]
+fn cancels() {
+    let project = Project::new();
+    if !project.clones() {
+        return;
+    }
+    let canceled = Cancel::new();
+    canceled.cancel();
+    let err = new(
+        &project.0,
+        "x",
+        NewOptions {
+            cancel: Some(&canceled),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Canceled);
+    assert!(!project.path("clonetree/x.clonetree").exists());
+
+    // Canceled from another thread while it runs, if it has not finished by
+    // then. Either way, nothing is left behind.
+    let cancel = Cancel::new();
+    let result = thread::scope(|s| {
+        let other = cancel.clone();
+        s.spawn(move || other.cancel());
+        new(
+            &project.0,
+            "y",
+            NewOptions {
+                cancel: Some(&cancel),
+                progress: Some(&mut |_| {}),
+                ..Default::default()
+            },
+        )
+    });
+    match result {
+        Ok(_) => assert!(project.path("clonetree/y.clonetree").exists()),
+        Err(err) => {
+            assert_eq!(err.kind(), ErrorKind::Canceled);
+            assert!(!err.left_behind());
+            assert!(!project.path("clonetree/y.clonetree").exists());
+        }
+    }
+}
+
+#[test]
+fn reports_errors_with_their_paths() {
+    let project = Project::new();
+    let err = new(&project.0, "not valid", NewOptions::default()).unwrap_err();
+    assert_eq!(
+        (err.kind(), err.path()),
+        (ErrorKind::InvalidId, Some(Path::new("not valid")))
+    );
+    assert_eq!(err.to_string(), "not valid: InvalidId");
+    assert_eq!(io::Error::from(err).kind(), io::ErrorKind::InvalidInput);
+
+    let err = delete(&project.0, "missing", DeleteOptions::default()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::FileNotFound);
+    assert!(
+        err.path().is_some_and(|p| p.ends_with("missing.clonetree")),
+        "{err}"
+    );
+
+    assert_eq!(list(project.path("missing")).unwrap(), vec![]);
+    assert_eq!(list("a\0b").unwrap_err().kind(), ErrorKind::BadPathName);
+    assert_eq!(
+        new(&project.0, "a\0b", NewOptions::default())
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidId
+    );
+}
+
+/// A panic in a callback cancels the job, if it is still running, and frees
+/// it. This project clones quickly, so it may have finished, but there is
+/// never part of a snapshot.
+#[test]
+fn a_panicking_callback_leaves_all_or_nothing() {
+    let project = Project::new();
+    if !project.clones() {
+        return;
+    }
+    let result = std::panic::catch_unwind(|| {
+        new(
+            &project.0,
+            "x",
+            NewOptions {
+                progress: Some(&mut |_| panic!("stop")),
+                ..Default::default()
+            },
+        )
+    });
+    assert!(result.is_err());
+    let path = project.path("clonetree/x.clonetree");
+    assert!(!path.exists() || path.join("src/sub-9/file-199").exists());
+}

@@ -38,6 +38,8 @@ cc_re='^([a-zA-Z]+)(\(([^)]*)\))?(!)?:[[:space:]]+(.*)$'
 # Bucket each commit into $tmp/<type>.
 while IFS="$(printf '\t')" read -r subject hash; do
   [ -n "$subject" ] || continue
+  # The release commits that set the version, from tag-release.sh.
+  case "$subject" in "chore: release v"*) continue ;; esac
 
   if [[ "$subject" =~ $cc_re ]]; then
     type="$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')"

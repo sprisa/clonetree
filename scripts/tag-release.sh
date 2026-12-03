@@ -3,16 +3,18 @@
 # it. VERSION is version.txt's, which may be changed locally but not committed.
 #
 # The release commit sets the version everywhere that has it: version.txt,
-# build.zig.zon, and go.mod's requirement of github.com/sprisa/clonetree/lib.
+# build.zig.zon, lib/rust/Cargo.toml, and go.mod's requirement of
+# github.com/sprisa/clonetree/lib.
 # The commit is tagged both vVERSION and lib/vVERSION, so `go install
 # github.com/sprisa/clonetree@vVERSION` builds with the library from the same
 # commit. Until then, main requires the last published library, as vVERSION does
 # not exist before this tags it. go.work builds the CLI with ./lib either way.
 #
 # It pushes main and both tags at once, or none of them. It does not change the
-# checkout, so a detached checkout works too; `task release` moves it to the
-# release commit at the end. The commit has HEAD's dates, so the same main always
-# gives the same commit, and running it again after a push changes nothing.
+# checkout, so a detached checkout works too; `task release` then moves it to
+# the release commit, to publish from. The commit has HEAD's dates, so the same
+# main always gives the same commit, and running it again after a push changes
+# nothing.
 #
 # Usage: scripts/tag-release.sh [--check] VERSION
 #   --check only checks that HEAD is the latest main, that version.txt is the
@@ -43,19 +45,25 @@ fi
 head=$(git rev-parse HEAD)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-echo "${version#v}" > "$work/version.txt"
-git show HEAD:go.mod > "$work/go.mod"
-go mod edit -require="$module@$version" "$work/go.mod"
-git show HEAD:build.zig.zon |
-  sed -E "s/^([[:space:]]*\\.version = )\"[^\"]*\",/\\1\"${version#v}\",/" > "$work/build.zig.zon"
-grep -q "^[[:space:]]*\\.version = \"${version#v}\"," "$work/build.zig.zon" || {
-  echo "Could not find the version in build.zig.zon." >&2
-  exit 1
-}
+files=(version.txt go.mod build.zig.zon lib/rust/Cargo.toml)
+mkdir -p "$work/new/lib/rust"
+echo "${version#v}" > "$work/new/version.txt"
+git show HEAD:go.mod > "$work/new/go.mod"
+go mod edit -require="$module@$version" "$work/new/go.mod"
+# The first version = "..." line is the package's own, in either file.
+for file in build.zig.zon lib/rust/Cargo.toml; do
+  git show "HEAD:$file" | awk -v version="${version#v}" '
+    !done && /^[[:space:]]*\.?version = "/ { sub(/"[^"]*"/, "\"" version "\""); done = 1 }
+    { print }' > "$work/new/$file"
+  grep -q "version = \"${version#v}\"" "$work/new/$file" || {
+    echo "Could not find the version in $file." >&2
+    exit 1
+  }
+done
 export GIT_INDEX_FILE=$work/index
 git read-tree HEAD
-for file in version.txt go.mod build.zig.zon; do
-  git update-index --cacheinfo "100644,$(git hash-object -w "$work/$file"),$file"
+for file in "${files[@]}"; do
+  git update-index --cacheinfo "100644,$(git hash-object -w "$work/new/$file"),$file"
 done
 tree=$(git write-tree)
 unset GIT_INDEX_FILE

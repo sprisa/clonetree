@@ -29,6 +29,43 @@ pub fn build(b: *std.Build) void {
         }),
     }));
 
+    // The Rust crates' static libraries, with what each library's c.zig
+    // exports, which their build.rs builds in a clone of the repository. They
+    // link libc, for its threads, and are position-independent, as Rust's
+    // executables are by default. Rust provides what compiler_rt would, except
+    // stack_probe.zig's.
+    const rust = b.step("rust", "Build the Rust crates' static libraries");
+    const import_stack_probe: std.Build.Module.Import = .{
+        .name = "stack_probe",
+        .module = b.createModule(.{ .root_source_file = b.path("stack_probe.zig") }),
+    };
+    for ([_]Crate{
+        .{ .dir = "clonefile", .lib = "clonefile", .root = "clonefile/c.zig", .imports = &.{import_stack_probe} },
+        .{ .dir = "libclonetree", .lib = "clonetree", .root = "clonetree/c.zig", .imports = &.{ import_clonefile, import_stack_probe } },
+    }) |crate| {
+        const step = b.step(b.fmt("rust-{s}", .{crate.dir}), b.fmt("Build the {s} crate's static libraries", .{crate.dir}));
+        rust.dependOn(step);
+        const update = b.addUpdateSourceFiles();
+        step.dependOn(&update.step);
+        for (rust_targets) |t| {
+            const lib = b.addLibrary(.{
+                .name = crate.lib,
+                .linkage = .static,
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path(crate.root),
+                    .imports = crate.imports,
+                    .target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = t.zig }) catch unreachable),
+                    .optimize = .ReleaseSafe,
+                    .link_libc = true,
+                    .pic = true,
+                    .strip = true,
+                }),
+            });
+            lib.bundle_compiler_rt = false;
+            update.addCopyFileToSource(lib.getEmittedBin(), b.fmt("rust/{s}/native/{s}/lib{s}.a", .{ crate.dir, t.rust, crate.lib }));
+        }
+    }
+
     const sandbox = b.createModule(.{ .root_source_file = b.path("testing/sandbox.zig") });
     const import_sandbox: std.Build.Module.Import = .{ .name = "sandbox", .module = sandbox };
     // How libclonefile's tests check that clones share data.
@@ -66,6 +103,24 @@ pub fn build(b: *std.Build) void {
         build_tests.dependOn(&b.addInstallArtifact(tests, .{}).step);
     }
 }
+
+/// Where the Rust crates have static libraries, as Zig and Rust name them.
+const rust_targets = [_]struct { zig: []const u8, rust: []const u8 }{
+    .{ .zig = "aarch64-macos.13.0", .rust = "aarch64-apple-darwin" },
+    .{ .zig = "x86_64-macos.13.0", .rust = "x86_64-apple-darwin" },
+    .{ .zig = "aarch64-linux-gnu", .rust = "aarch64-unknown-linux-gnu" },
+    .{ .zig = "x86_64-linux-gnu", .rust = "x86_64-unknown-linux-gnu" },
+    .{ .zig = "aarch64-linux-musl", .rust = "aarch64-unknown-linux-musl" },
+    .{ .zig = "x86_64-linux-musl", .rust = "x86_64-unknown-linux-musl" },
+};
+
+const Crate = struct {
+    /// Its directory in rust/.
+    dir: []const u8,
+    lib: []const u8,
+    root: []const u8,
+    imports: []const std.Build.Module.Import,
+};
 
 const Tests = struct {
     name: []const u8,

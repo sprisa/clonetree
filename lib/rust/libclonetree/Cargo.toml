@@ -1,0 +1,18 @@
+[package]
+name = "libclonetree"
+description = "Copy-on-write snapshots of a project directory, as the clonetree CLI makes them, on macOS (APFS) and Linux (XFS, Btrfs)"
+links = "clonetree"
+include = ["build.rs", "src", "native"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+# Used as clonetree::new(...).
+name = "clonetree"
