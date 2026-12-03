@@ -32,6 +32,13 @@ tasks:
     cmds:
       - npx @sprisa/npmreleaser@latest build --publish
 
+  publish:crates:
+    desc: Publish the Rust crates to crates.io
+    cmds:
+      - cd lib && zig build rust
+      # cargo counts the libraries, which git ignores, as uncommitted.
+      - cd lib/rust && cargo publish --workspace --allow-dirty
+
   update:homebrew:
     desc: Update the local Homebrew formula for the release in dist/
     cmd: node scripts/update-homebrew.mjs "{{.HOMEBREW_TAP}}" "{{.RELEASE_REPO}}"
@@ -43,14 +50,23 @@ tasks:
         msg: "GitHub CLI not found. Install it: https://cli.github.com (brew install gh)"
       - sh: gh auth status >/dev/null 2>&1
         msg: "Not logged in to GitHub CLI. Run: gh auth login"
+      - sh: test -n "$CARGO_REGISTRY_TOKEN" || grep -qs '^token' "${CARGO_HOME:-$HOME/.cargo}/credentials.toml"
+        msg: "Not logged in to crates.io. Run: cargo login"
     cmds:
       - bash scripts/tag-release.sh --check {{.VERSION}}
       - task: build:go
       - node scripts/homebrew-bottles.mjs
-      # Commits the version to main, in version.txt, go.mod and build.zig.zon,
-      # and tags it v{{.VERSION}} and lib/v{{.VERSION}}. See the script.
+      # Commits the version to main, and tags it v{{.VERSION}} and
+      # lib/v{{.VERSION}}. See the script.
       - bash scripts/tag-release.sh {{.VERSION}}
+      # Move this checkout to the release commit, which cargo publish packages.
+      # --clean drops the local change to version.txt, the only one the release
+      # allows, which that commit has.
+      - >-
+        if command -v sl >/dev/null; then sl pull -q && sl goto -q --clean main;
+        else git fetch -q origin main && git checkout -q -f --detach FETCH_HEAD; fi
       - task: publish:npm
+      - task: publish:crates
       - ./scripts/release-notes.sh v{{.VERSION}} {{.RELEASE_REPO}} > ./dist/RELEASE_NOTES.md
       - >-
         gh release create v{{.VERSION}}
@@ -60,8 +76,3 @@ tasks:
         --notes-file ./dist/RELEASE_NOTES.md
         ./dist/*.tar.gz ./dist/checksums.txt
       - task: update:homebrew
-      # Move this checkout to the release commit. --clean drops the local change
-      # to version.txt, the only one the release allows, which that commit has.
-      - >-
-        if command -v sl >/dev/null; then sl pull -q && sl goto -q --clean main;
-        else git fetch -q origin main && git checkout -q -f --detach FETCH_HEAD; fi

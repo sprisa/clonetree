@@ -87,6 +87,17 @@ their tests run with the unit tests, above. They skip most of what they do if
 `CLONETREE_TEST_REQUIRE` set, they fail instead. `linux.sh` sets both, and can
 run them too.
 
+The Rust crates in `lib/rust` have tests that work the same way:
+
+```sh
+cd lib/rust
+cargo test
+```
+
+Their `build.rs` builds their libraries from the Zig code, into
+`lib/rust/*/native`, so they need Zig 0.17. `linux.sh` runs the tests that
+`cargo test --no-run` builds.
+
 ## UI layout tests
 
 Live progress is tested the way a person sees it. `TestLiveLayoutIsStable` (in

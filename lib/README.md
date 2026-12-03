@@ -1,7 +1,7 @@
 # clonetree libraries
 
 The clonetree CLI is built on two libraries, libclonefile and libclonetree. You
-can use them in your own programs, from Go or Zig, to make the same
+can use them in your own programs, from Go, Zig or Rust, to make the same
 copy-on-write clones and snapshots without running the CLI.
 
 ## Contents
@@ -12,6 +12,7 @@ copy-on-write clones and snapshots without running the CLI.
   - [Requirements](#requirements)
 - [Go](#go)
 - [Zig](#zig)
+- [Rust](#rust)
 
 ## What the libraries do
 
@@ -141,3 +142,46 @@ documentation:
 - [`clonetree/clonetree.zig`](clonetree/clonetree.zig)
 
 [`testing/package`](testing/package) is a small project that uses the package.
+
+## Rust
+
+There is a crate for each library:
+[`clonefile`](https://crates.io/crates/clonefile) and
+[`libclonetree`](https://crates.io/crates/libclonetree).
+
+```sh
+cargo add clonefile libclonetree
+```
+
+Your code refers to `libclonetree` as `clonetree`:
+
+```rust
+use clonetree::{DeleteOptions, InfoOptions, NewOptions};
+
+// Clone one file or directory. The copies share their data until either one changes.
+clonefile::clone("src", "src-copy")?;
+
+// Snapshot the current directory into clonetree/feature.clonetree.
+let created = clonetree::new(".", "feature", NewOptions::default())?;
+
+// List, measure and delete snapshots.
+let snapshots = clonetree::list(".")?;
+let infos = clonetree::info(".", InfoOptions::default())?;
+clonetree::delete(".", "feature", DeleteOptions::default())?;
+```
+
+`new`, `info` and `delete` block until they are done. Their options can take a
+progress callback, and a `Cancel` that stops them from another thread. docs.rs
+documents every function and type:
+
+- [`clonefile`](https://docs.rs/clonefile)
+- [`libclonetree`](https://docs.rs/libclonetree)
+
+Notes:
+
+- The crates include the libraries, built for macOS and Linux on x86_64 and
+  aarch64, with glibc or musl, so building them needs no Zig. On other targets
+  they compile, and every call returns `OperationUnsupported`.
+- Errors convert to `std::io::Error`. libclonetree's errors also have the path
+  that failed.
+- They need Rust 1.88 or later.

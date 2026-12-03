@@ -100,6 +100,16 @@ jobs:
       - name: Use the Zig package from another project
         working-directory: lib/testing/package
         run: zig build run
+      # Their build.rs builds their libraries. cargo package then builds them
+      # from what they would publish, which includes the libraries, so it
+      # counts them as uncommitted.
+      - name: Check the Rust crates
+        if: matrix.os == 'ubuntu-26.04'
+        working-directory: lib/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo package --workspace --allow-dirty
 
       - name: Install filesystem tools
         if: runner.os == 'Linux'
@@ -110,6 +120,18 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -yqq --no-install-recommends xfsprogs btrfs-progs e2fsprogs
             break
+          done
+      - name: Build the Rust tests, for glibc and musl
+        if: runner.os == 'Linux'
+        working-directory: lib/rust
+        run: |
+          rustup target add "$(uname -m)-unknown-linux-musl"
+          for target in "$(uname -m)-unknown-linux-gnu" "$(uname -m)-unknown-linux-musl"; do
+            cargo test --no-run --target "$target" --message-format=json |
+              jq -r 'select(.profile.test == true) | .executable' |
+              while read -r test; do
+                cp "$test" "../zig-out/bin/test-rust-$(basename "$test" | sed 's/-[0-9a-f]*$//')-$target"
+              done
           done
       - name: Test the libraries on XFS and Btrfs
         if: runner.os == 'Linux'
@@ -138,6 +160,10 @@ jobs:
       - name: Go unit and race tests
         if: runner.os == 'macOS'
         run: CLONETREE_TEST_REQUIRE=1 go test -race ./... ./lib/...
+      - name: Rust tests
+        if: runner.os == 'macOS'
+        working-directory: lib/rust
+        run: CLONETREE_TEST_REQUIRE=1 cargo test
       - name: Test the CLI on APFS
         if: runner.os == 'macOS'
         run: bash e2e/macos.sh
