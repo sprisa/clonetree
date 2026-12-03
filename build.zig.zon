@@ -1,7 +1,7 @@
 .{
     .name = .clonetree,
     // scripts/tag-release.sh sets it to version.txt's in each release's commit.
-    .version = "1.4.0",
+    .version = "1.4.1",
     .fingerprint = 0x8c0b37e08e093771, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
