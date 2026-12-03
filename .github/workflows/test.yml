@@ -81,6 +81,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: astral-sh/setup-uv@v6
       - uses: actions/download-artifact@v4
         with:
           name: packages
@@ -100,13 +101,23 @@ jobs:
       - name: Use the Zig package from another project
         working-directory: lib/testing/package
         run: zig build run
-      - name: Build the Node packages' addons
+      - name: Build the Node packages' addons and the Python packages' libraries
         working-directory: lib
-        run: zig build node
+        run: zig build node python
       - name: Check the Node packages
         if: matrix.os == 'ubuntu-26.04'
         working-directory: lib/node
         run: for package in */; do (cd "$package" && npm pack --dry-run); done
+      # Builds the wheels, checks their metadata, and installs this platform's.
+      - name: Check the Python packages
+        if: matrix.os == 'ubuntu-26.04'
+        run: |
+          python3 lib/python/wheels.py
+          uvx twine check lib/python/dist/*
+          uv venv -q -p 3.11 "$RUNNER_TEMP/py"
+          uv pip install -q -p "$RUNNER_TEMP/py" --no-index --find-links lib/python/dist clonefile clonetree
+          cd "$RUNNER_TEMP"
+          py/bin/python -c 'import clonefile, clonetree; assert clonefile._lib and clonetree._lib'
       # Their build.rs builds their libraries. cargo package then builds them
       # from what they would publish, which includes the libraries, so it
       # counts them as uncommitted.
@@ -149,13 +160,13 @@ jobs:
           go test -c -o zig-out/bin/test-go-clonefile ./clonefile
           go test -c -o zig-out/bin/test-go-clonetree ./clonetree
           # The Node tests need node on PATH, which sudo resets.
-          sudo env "PATH=$PATH" bash testing/linux.sh zig-out/bin/test-* node/*/*.test.js
-      - name: Test the Node packages with musl, on XFS and Btrfs
+          sudo env "PATH=$PATH" bash testing/linux.sh zig-out/bin/test-* node/*/*.test.js python/*/test_*.py
+      - name: Test the Node and Python packages with musl, on XFS and Btrfs
         if: runner.os == 'Linux'
         working-directory: lib
         run: |
           docker run --rm --privileged -v "$PWD:/lib-src:ro" node:22-alpine \
-            sh -c 'apk add -q bash && bash /lib-src/testing/linux.sh /lib-src/node/*/*.test.js'
+            sh -c 'apk add -q bash python3 && bash /lib-src/testing/linux.sh /lib-src/node/*/*.test.js /lib-src/python/*/test_*.py'
       - name: Test the CLI on XFS and Btrfs
         if: runner.os == 'Linux'
         run: |
@@ -181,6 +192,12 @@ jobs:
       - name: Node tests
         if: runner.os == 'macOS'
         run: CLONETREE_TEST_REQUIRE=1 node --test lib/node/*/*.test.js
+      - name: Python tests, with the oldest Python they support
+        if: runner.os == 'macOS'
+        run: |
+          for test in lib/python/*/test_*.py; do
+            CLONETREE_TEST_REQUIRE=1 uv run -q -p 3.11 --no-project python "$test"
+          done
       - name: Test the CLI on APFS
         if: runner.os == 'macOS'
         run: bash e2e/macos.sh

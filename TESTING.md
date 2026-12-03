@@ -108,12 +108,26 @@ node --test node/*/*.test.js
 ```
 
 `linux.sh` takes the test files like test binaries, and runs them with `node`.
-CI runs them on glibc, and in Alpine for musl:
+CI runs them on glibc, and in Alpine for musl, with the Python tests:
 
 ```sh
 docker run --rm --privileged -v "$PWD:/lib-src:ro" node:22-alpine \
-  sh -c 'apk add -q bash && bash /lib-src/testing/linux.sh /lib-src/node/*/*.test.js'
+  sh -c 'apk add -q bash python3 && bash /lib-src/testing/linux.sh /lib-src/node/*/*.test.js /lib-src/python/*/test_*.py'
 ```
+
+The Python packages in `lib/python` call shared libraries, which `zig build
+python` builds into each package's `libs`, with ctypes. Their tests use only
+the standard library:
+
+```sh
+cd lib
+zig build python
+python3 python/clonefile/test_clonefile.py
+python3 python/clonetree/test_clonetree.py
+```
+
+`linux.sh` runs them with `python3`. `python/wheels.py` builds the wheels that
+`task release` publishes, into `python/dist`.
 
 ## UI layout tests
 

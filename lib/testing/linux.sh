@@ -7,7 +7,8 @@
 #   docker run --rm --privileged -v "$PWD:/lib-src:ro" ubuntu:26.04 \
 #     bash -c 'bash /lib-src/testing/linux.sh /lib-src/zig-out/bin/test-*'
 #
-# It runs on Alpine too, which has musl, with bash installed first.
+# It runs on Alpine too, which has musl, with bash installed first. It runs
+# Node tests (*.js) with node, and Python tests (*.py) with python3.
 #
 # It also runs tests of the Go packages, if built there first:
 #
@@ -38,16 +39,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Node tests run from a copy of their package in $work, which every user can
-# read. As a user, Node could not find them in GitHub's checkout.
+# Node and Python tests run from a copy of their package in $work, which every
+# user can read. As a user, Node could not find them in GitHub's checkout.
 for i in "${!tests[@]}"; do
-  [[ ${tests[$i]} == *.js ]] || continue
+  [[ ${tests[$i]} == *.js || ${tests[$i]} == *.py ]] || continue
   package=$(dirname "${tests[$i]}")
-  copy=$work/node/$(basename "$package")
+  copy=$work/packages/$(basename "$(dirname "$package")")-$(basename "$package")
   if [[ ! -d $copy ]]; then
-    mkdir -p "$work/node"
+    mkdir -p "$work/packages"
     cp -R "$package" "$copy"
-    chmod -R a+rX "$work/node"
+    chmod -R a+rX "$work/packages"
   fi
   tests[i]=$copy/$(basename "${tests[$i]}")
 done
@@ -81,9 +82,9 @@ for filesystem in xfs btrfs; do
         cd "$work/$filesystem/$user"
         # Go's tests use TMPDIR. They must not be skipped for not cloning.
         export TMPDIR=$PWD CLONETREE_TEST_REQUIRE=1
-        # Node runs the Node tests, so that they do not depend on their #! line.
         run=("$test")
         [[ $test == *.js ]] && run=(node "$test")
+        [[ $test == *.py ]] && run=(python3 "$test")
         CLONEFILE_TEST_OTHER=$work/ext4 setpriv --reuid "$user" --regid "$user" \
           --clear-groups "${run[@]}"
       ) || failed=1
