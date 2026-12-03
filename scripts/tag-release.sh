@@ -3,9 +3,9 @@
 # it. VERSION is version.txt's, which may be changed locally but not committed.
 #
 # The release commit sets the version everywhere that has it: version.txt,
-# build.zig.zon, lib/rust/Cargo.toml, and go.mod's requirement of
-# github.com/sprisa/clonetree/lib. go.work.sum gets that version's go.mod hash,
-# which Go would otherwise add on the next build.
+# build.zig.zon, lib/rust/Cargo.toml, the Node packages' package.json, and
+# go.mod's requirement of github.com/sprisa/clonetree/lib. go.work.sum gets
+# that version's go.mod hash, which Go would otherwise add on the next build.
 # The commit is tagged both vVERSION and lib/vVERSION, so `go install
 # github.com/sprisa/clonetree@vVERSION` builds with the library from the same
 # commit. Until then, main requires the last published library, as vVERSION does
@@ -46,8 +46,10 @@ fi
 head=$(git rev-parse HEAD)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-files=(version.txt go.mod build.zig.zon lib/rust/Cargo.toml go.work.sum)
-mkdir -p "$work/new/lib/rust"
+packages=(build.zig.zon lib/rust/Cargo.toml)
+while read -r file; do packages+=("$file"); done < <(git ls-tree -r --name-only HEAD lib/node | grep '/package\.json$')
+files=(version.txt go.mod go.work.sum "${packages[@]}")
+for file in "${files[@]}"; do mkdir -p "$(dirname "$work/new/$file")"; done
 echo "${version#v}" > "$work/new/version.txt"
 git show HEAD:go.mod > "$work/new/go.mod"
 go mod edit -require="$module@$version" "$work/new/go.mod"
@@ -58,12 +60,14 @@ modhash=$(printf '%s  go.mod\n' "$(git show HEAD:lib/go.mod | shasum -a 256 | cu
   git show HEAD:go.work.sum | grep -v "^$module v[^ ]*/go.mod " || true
   echo "$module $version/go.mod h1:$modhash"
 } | LC_ALL=C sort > "$work/new/go.work.sum"
-# The first version = "..." line is the package's own, in either file.
-for file in build.zig.zon lib/rust/Cargo.toml; do
+# The first version line is the package's own, in each file: .version = "..." in
+# build.zig.zon, version = "..." in Cargo.toml, and "version": "..." in JSON.
+for file in "${packages[@]}"; do
   git show "HEAD:$file" | awk -v version="${version#v}" '
     !done && /^[[:space:]]*\.?version = "/ { sub(/"[^"]*"/, "\"" version "\""); done = 1 }
+    !done && /^[[:space:]]*"version": "/ { sub(/: "[^"]*"/, ": \"" version "\""); done = 1 }
     { print }' > "$work/new/$file"
-  grep -q "version = \"${version#v}\"" "$work/new/$file" || {
+  grep -qE "version\"?( =|:) \"${version#v}\"" "$work/new/$file" || {
     echo "Could not find the version in $file." >&2
     exit 1
   }

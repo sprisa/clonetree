@@ -1,0 +1,44 @@
+{
+  "name": "@clonetree/clonetree",
+  "version": "1.4.1",
+  "description": "Copy-on-write snapshots of a project directory, as the clonetree CLI makes them, on macOS (APFS) and Linux (XFS, Btrfs)",
+  "keywords": [
+    "apfs",
+    "btrfs",
+    "clone",
+    "copy-on-write",
+    "snapshot",
+    "reflink",
+    "xfs"
+  ],
+  "homepage": "https://github.com/sprisa/clonetree/tree/main/lib/node/clonetree",
+  "bugs": {
+    "url": "https://github.com/sprisa/clonetree/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sprisa/clonetree.git",
+    "directory": "lib/node/clonetree"
+  },
+  "license": "MPL-2.0",
+  "author": "Gabriel Meola <banter@gabe.mx>",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "addon.js",
+    "prebuilds"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

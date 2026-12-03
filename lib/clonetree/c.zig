@@ -1,7 +1,8 @@
-//! libclonetree for C, which Rust and other languages can call. Functions that
-//! can fail return 0, or a code for an error, which clonetree_error_name names,
-//! and fill in their diagnostics. Paths that they take end in a 0 byte. Strings
-//! that they pass to callbacks do not, and are only valid during the call.
+//! libclonetree for C, which Rust and other languages can call, and which the
+//! Node addon, node.zig, calls from Zig. Functions that can fail return 0, or a
+//! code for an error, which clonetree_error_name names, and fill in their
+//! diagnostics. Paths that they take end in a 0 byte. Strings that they pass to
+//! callbacks do not, and are only valid during the call.
 //!
 //! clonetree_new, clonetree_info and clonetree_delete run on threads of their
 //! own, and return once they are done. Meanwhile, from the thread that called
@@ -30,14 +31,14 @@ fn code(err: Error) c_int {
 
 /// The name of an error's code, such as "FileNotFound", or null if there is no
 /// such code.
-export fn clonetree_error_name(c: c_int) ?[*:0]const u8 {
+pub export fn clonetree_error_name(c: c_int) ?[*:0]const u8 {
     inline for (errors, 1..) |name, i| {
         if (c == i) return name;
     }
     return null;
 }
 
-const String = extern struct {
+pub const String = extern struct {
     ptr: [*]const u8,
     len: usize,
 
@@ -46,7 +47,7 @@ const String = extern struct {
     }
 };
 
-const Snapshot = extern struct {
+pub const Snapshot = extern struct {
     id: String,
     path: String,
 
@@ -55,7 +56,7 @@ const Snapshot = extern struct {
     }
 };
 
-const Diagnostics = extern struct {
+pub const Diagnostics = extern struct {
     /// What it failed on, or an invalid ID, cut off if it is longer.
     path: [4096]u8,
     path_len: usize,
@@ -69,11 +70,11 @@ const Diagnostics = extern struct {
     }
 };
 
-const Cancel = std.atomic.Value(bool);
+pub const Cancel = std.atomic.Value(bool);
 
 /// Lists the snapshots in dir or its clonetree directory, as clonetree.list
 /// does, calling each with every one.
-export fn clonetree_list(
+pub export fn clonetree_list(
     dir: [*:0]const u8,
     each: *const fn (*const Snapshot, ?*anyopaque) callconv(.c) void,
     context: ?*anyopaque,
@@ -88,7 +89,7 @@ export fn clonetree_list(
     return 0;
 }
 
-const NewProgress = extern struct {
+pub const NewProgress = extern struct {
     /// Waiting, counting, cloning, checking or removing, from 0.
     phase: u8,
     current: String,
@@ -117,7 +118,7 @@ const NewProgress = extern struct {
     }
 };
 
-const Created = extern struct {
+pub const Created = extern struct {
     /// How many files, directories and symlinks are in it.
     entries: u64,
     /// The size of its files.
@@ -129,7 +130,7 @@ const Created = extern struct {
 /// Clones project, except snapshots, to a new snapshot with this ID, as
 /// clonetree.Creator.clone does. dir, if not null, is the directory to create
 /// it in. If progress is not null, it counts what there is to clone first.
-export fn clonetree_new(
+pub export fn clonetree_new(
     project: [*:0]const u8,
     id: [*:0]const u8,
     dir: ?[*:0]const u8,
@@ -180,7 +181,7 @@ export fn clonetree_new(
     return 0;
 }
 
-const Measured = extern struct {
+pub const Measured = extern struct {
     snapshot: Snapshot,
     /// Waiting, measuring, done or failed, from 0.
     state: u8,
@@ -196,7 +197,7 @@ const Measured = extern struct {
 /// sizes, which is faster. It calls report with every snapshot, once they are
 /// found, about 20 times a second while it runs, and once more, with last true,
 /// once it is done.
-export fn clonetree_info(
+pub export fn clonetree_info(
     dir: [*:0]const u8,
     size_only: bool,
     report: *const fn ([*]const Measured, usize, bool, ?*anyopaque) callconv(.c) bool,
@@ -251,7 +252,7 @@ export fn clonetree_info(
 /// Deletes the snapshot with this ID, as clonetree.Remover.delete does.
 /// progress, if not null, gets how many files, directories and others it has
 /// removed.
-export fn clonetree_delete(
+pub export fn clonetree_delete(
     dir: [*:0]const u8,
     id: [*:0]const u8,
     progress: ?*const fn (u64, ?*anyopaque) callconv(.c) bool,
