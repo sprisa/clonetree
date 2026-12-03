@@ -14,6 +14,10 @@ env:
 tasks:
   build:go:
     desc: Build Go release archives and checksums
+    env:
+      # GoReleaser would take the latest tag from git, which can be the Go
+      # library's lib/vX tag, which it rejects as a version.
+      GORELEASER_CURRENT_TAG: v{{.VERSION}}
     cmd: goreleaser release --clean --snapshot
 
   build:npm:
