@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# Tags release vVERSION, from the latest main.
+# Releases vVERSION from the latest main: commits the release on main, and tags
+# it. VERSION is version.txt's, which may be changed locally but not committed.
 #
-# The tags point at a commit made for the release, on top of main, whose go.mod
-# requires github.com/sprisa/clonetree/lib at vVERSION. The commit is tagged
-# both vVERSION and lib/vVERSION, so `go install
+# The release commit sets the version everywhere that has it: version.txt,
+# build.zig.zon, and go.mod's requirement of github.com/sprisa/clonetree/lib.
+# The commit is tagged both vVERSION and lib/vVERSION, so `go install
 # github.com/sprisa/clonetree@vVERSION` builds with the library from the same
-# commit. main itself requires no version: go.work builds the CLI with ./lib.
+# commit. Until then, main requires the last published library, as vVERSION does
+# not exist before this tags it. go.work builds the CLI with ./lib either way.
 #
-# The checkout does not change, so a detached checkout works too. The commit has
-# HEAD's dates, so the same main always gives the same commit, and running it
-# again leaves tags that already point at it alone.
+# It pushes main and both tags at once, or none of them. It does not change the
+# checkout, so a detached checkout works too; `task release` moves it to the
+# release commit at the end. The commit has HEAD's dates, so the same main always
+# gives the same commit, and running it again after a push changes nothing.
 #
 # Usage: scripts/tag-release.sh [--check] VERSION
-#   --check only checks that HEAD is the latest main, that nothing is changed
-#   locally, and that the tags are free.
+#   --check only checks that HEAD is the latest main, that version.txt is the
+#   only local change, and that the tags are free.
 set -euo pipefail
 
 check=
@@ -26,36 +29,58 @@ version=v${1#v}
 module=github.com/sprisa/clonetree/lib
 cd "$(dirname "$0")/.."
 
+if [[ $(tr -d '[:space:]' < version.txt) != "${version#v}" ]]; then
+  echo "version.txt does not have ${version#v}." >&2
+  exit 1
+fi
+if [[ -n $(git status --porcelain | grep -v '^ M version.txt$' || true) ]]; then
+  git status --short >&2
+  echo "Commit or remove these changes first. Only version.txt may be changed." >&2
+  exit 1
+fi
+
+# The release commit: HEAD, with the version set in each file.
 head=$(git rev-parse HEAD)
-main=$(git ls-remote origin refs/heads/main | cut -f 1)
-if [[ $head != "$main" ]]; then
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+echo "${version#v}" > "$work/version.txt"
+git show HEAD:go.mod > "$work/go.mod"
+go mod edit -require="$module@$version" "$work/go.mod"
+git show HEAD:build.zig.zon |
+  sed -E "s/^([[:space:]]*\\.version = )\"[^\"]*\",/\\1\"${version#v}\",/" > "$work/build.zig.zon"
+grep -q "^[[:space:]]*\\.version = \"${version#v}\"," "$work/build.zig.zon" || {
+  echo "Could not find the version in build.zig.zon." >&2
+  exit 1
+}
+export GIT_INDEX_FILE=$work/index
+git read-tree HEAD
+for file in version.txt go.mod build.zig.zon; do
+  git update-index --cacheinfo "100644,$(git hash-object -w "$work/$file"),$file"
+done
+tree=$(git write-tree)
+unset GIT_INDEX_FILE
+if [[ $tree == "$(git rev-parse 'HEAD^{tree}')" ]]; then
+  commit=$head
+else
+  date=$(git log -1 --format=%cI HEAD)
+  commit=$(
+    GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date \
+      git commit-tree "$tree" -p HEAD -m "chore: release $version"
+  )
+fi
+
+remote=$(git ls-remote origin refs/heads/main "refs/tags/$version" "refs/tags/lib/$version")
+at() { awk -v ref="$1" '$2 == ref { print $1 }' <<< "$remote"; }
+push=()
+main=$(at refs/heads/main)
+if [[ $main == "$head" && $commit != "$head" ]]; then
+  push+=("$commit:refs/heads/main")
+elif [[ $main != "$commit" ]]; then
   echo "Release from the latest main, ${main:0:12}; this is ${head:0:12}. Run: sl pull && sl goto main" >&2
   exit 1
 fi
-if [[ -n $(git status --porcelain) ]]; then
-  git status --short >&2
-  echo "Commit or remove these changes first." >&2
-  exit 1
-fi
-
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-git show HEAD:go.mod > "$work/go.mod"
-go mod edit -require="$module@$version" "$work/go.mod"
-export GIT_INDEX_FILE=$work/index
-git read-tree HEAD
-git update-index --cacheinfo "100644,$(git hash-object -w "$work/go.mod"),go.mod"
-date=$(git log -1 --format=%cI HEAD)
-commit=$(
-  GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date git commit-tree "$(git write-tree)" -p HEAD \
-    -m "release: $version" -m "Require $module $version, which is lib/ in this commit."
-)
-unset GIT_INDEX_FILE
-
-push=()
-tags=$(git ls-remote origin "refs/tags/$version" "refs/tags/lib/$version")
 for tag in "$version" "lib/$version"; do
-  tagged=$(awk -v ref="refs/tags/$tag" '$2 == ref { print $1 }' <<< "$tags")
+  tagged=$(at "refs/tags/$tag")
   if [[ -z $tagged ]]; then
     push+=("$commit:refs/tags/$tag")
   elif [[ $tagged != "$commit" ]]; then
@@ -68,6 +93,6 @@ if [[ -n $check ]]; then
   exit 0
 fi
 if [[ ${#push[@]} -gt 0 ]]; then
-  git push --quiet origin "${push[@]}"
+  git push --quiet --atomic origin "${push[@]}"
 fi
-echo "Tagged $version and lib/$version: ${commit:0:12}, on top of main ${head:0:12}."
+echo "Released $version: main and the tags $version and lib/$version are at ${commit:0:12}."

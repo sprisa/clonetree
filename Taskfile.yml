@@ -3,9 +3,7 @@
 version: '3'
 
 vars:
-  OWNER: sprisa
-  IMAGE: clonetree
-  RELEASE_REPO: '{{.OWNER}}/{{.IMAGE}}'
+  RELEASE_REPO: sprisa/clonetree
   HOMEBREW_TAP: '{{.ROOT_DIR}}/../../vendor/homebrew-tap'
   VERSION:
     sh: cat version.txt | tr -d '[:space:]'
@@ -17,9 +15,6 @@ tasks:
   build:go:
     desc: Build Go release archives and checksums
     cmd: goreleaser release --clean --snapshot
-    generates:
-      - ./dist/**/*
-      - exclude: ./dist/**/npm/**
 
   build:npm:
     desc: Build npm package
@@ -38,7 +33,7 @@ tasks:
       - npx @sprisa/npmreleaser@latest build --publish
 
   update:homebrew:
-    desc: Update the local Homebrew formula using the published release checksums and bottles
+    desc: Update the local Homebrew formula for the release in dist/
     cmd: node scripts/update-homebrew.mjs "{{.HOMEBREW_TAP}}" "{{.RELEASE_REPO}}"
 
   release:
@@ -52,8 +47,8 @@ tasks:
       - bash scripts/tag-release.sh --check {{.VERSION}}
       - task: build:go
       - node scripts/homebrew-bottles.mjs
-      # Tags v{{.VERSION}} and lib/v{{.VERSION}} on a commit that requires the
-      # library at that version, for go install. See the script.
+      # Commits the version to main, in version.txt, go.mod and build.zig.zon,
+      # and tags it v{{.VERSION}} and lib/v{{.VERSION}}. See the script.
       - bash scripts/tag-release.sh {{.VERSION}}
       - task: publish:npm
       - ./scripts/release-notes.sh v{{.VERSION}} {{.RELEASE_REPO}} > ./dist/RELEASE_NOTES.md
@@ -65,3 +60,8 @@ tasks:
         --notes-file ./dist/RELEASE_NOTES.md
         ./dist/*.tar.gz ./dist/checksums.txt
       - task: update:homebrew
+      # Move this checkout to the release commit. --clean drops the local change
+      # to version.txt, the only one the release allows, which that commit has.
+      - >-
+        if command -v sl >/dev/null; then sl pull -q && sl goto -q --clean main;
+        else git fetch -q origin main && git checkout -q -f --detach FETCH_HEAD; fi

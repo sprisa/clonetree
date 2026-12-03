@@ -4,7 +4,7 @@
 # previous v* tag. Output is Markdown on stdout.
 #
 #   Usage: scripts/release-notes.sh <new-tag> [owner/repo]
-#   e.g.   scripts/release-notes.sh v1.17.4 sprisa/opencode
+#   e.g.   scripts/release-notes.sh v1.4.0 sprisa/clonetree
 #
 # Commit subjects are grouped by type (feat, fix, ...). Squash-merged PR refs
 # like "(#123)" are turned into links, and every entry links to its commit -
@@ -17,8 +17,8 @@ REPO="${2:-${RELEASE_REPO}}"
 REPO_URL="https://github.com/${REPO}"
 VERSION="${TAG#v}"          # image version without the leading "v"
 
-# Release tags are on commits beside main (see tag-release.sh), which fetching
-# main does not bring along.
+# Pulling main does not always bring the release tags along, and v1.4.0's is on
+# a commit beside main.
 git fetch --quiet origin '+refs/tags/v*:refs/tags/v*'
 
 # Previous release tag (newest v* tag that isn't the one we're cutting).

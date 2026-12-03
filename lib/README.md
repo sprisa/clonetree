@@ -1,144 +1,143 @@
-# lib
+# clonetree libraries
 
-clonetree's core as Zig libraries, and Go packages for them, which the clonetree
-CLI uses.
+The clonetree CLI is built on two libraries, libclonefile and libclonetree. You
+can use them in your own programs, from Go or Zig, to make the same
+copy-on-write clones and snapshots without running the CLI.
 
-## libclonefile
+## Contents
 
-Copy-on-write clones of files and directories, on macOS (APFS) and on Linux
-filesystems with reflinks, such as Btrfs and XFS. It never falls back to
-copying data, never replaces anything, and removes what it created if it fails.
+- [What the libraries do](#what-the-libraries-do)
+  - [libclonefile](#libclonefile)
+  - [libclonetree](#libclonetree)
+  - [Requirements](#requirements)
+- [Go](#go)
+- [Zig](#zig)
 
-It has one function, `clone`, which clones a file or a directory.
-[clonefile/clonefile.zig](clonefile/clonefile.zig) documents it and its errors.
+## What the libraries do
 
-## libclonetree
+### libclonefile
 
-Creates, lists, measures and deletes snapshots.
-[clonetree/clonetree.zig](clonetree/clonetree.zig) is where to start.
+libclonefile clones a file, or a directory with everything in it. It uses the
+filesystem's copy-on-write clones, so the clone shares the original's data on
+disk. Only data that changes later in either copy takes new space.
 
-Listing is one call. Creating, measuring and deleting use several workers, which
-are `std.Io` tasks, and stop when it is canceled. In Go, zigo runs them on
-goroutines, and the context cancels them. Each is an operation, so that other
-threads can get its progress meanwhile:
+- It never copies data. If the filesystem cannot clone, it returns an error.
+- It never replaces anything. The destination must not exist.
+- If it fails partway, it removes what it created.
 
-1. `Creator.create`, `Measurer.create` or `Remover.create` returns one.
-2. Call its `clone`, `measure` or `delete` once, with a `std.Io`. It returns
-   when it is done, fails or is canceled. Meanwhile, other threads can get its
-   progress.
-3. Call `destroy`.
+### libclonetree
 
-Functions return Zig errors, with the names that Zig's standard library uses
-where it has one. Callers can also pass `Diagnostics`, which then has the path
-that a failure is about, and whether part of a snapshot was left behind. An
-operation's path is valid until it is destroyed.
+libclonetree manages snapshots: full working copies of a project directory, the
+same ones `clonetree new` makes. The snapshot `feature` of a project is the
+directory `clonetree/feature.clonetree` inside it.
 
-None of them follow symlinks out of a snapshot or a project, even if something
-replaces directories with them meanwhile.
+| Operation | What it does | CLI command |
+| --- | --- | --- |
+| New | Clones the project, except other snapshots, into a new snapshot. If it fails or you cancel it, it removes the partial snapshot. | `clonetree new` |
+| List | Returns the snapshots. It does not read them, so it is instant. | `clonetree ls` |
+| Info | Measures each snapshot: the size of its files, and the disk space that only it uses. | `clonetree info` |
+| Delete | Removes a snapshot. If it stops partway, deleting it again removes the rest. | `clonetree delete` |
 
-**New** clones everything in a project except snapshots, at any depth, with
-modes and modification times. If it fails or is canceled, it removes what it
-had created, which cannot be canceled. If that fails too, `left_behind` is set,
-and deleting the snapshot removes the rest. One task clones, and several
-remove. A special file, such as a FIFO, makes it fail.
+New, Info and Delete use several threads, report progress while they run, and
+you can cancel them. None of the operations follow symlinks out of a project or a
+snapshot.
 
-On macOS, it clones whole directories in one call where it can, which is much
-faster. It cannot for directories with any of these in them, at any depth:
-snapshots, file flags, set-user-ID or set-group-ID, or more than 65,536 entries,
-as a call cannot be canceled. It clones those one entry at a time, but their
-other subdirectories whole. If there are more than 4,096 such directories, it
-clones every file on its own. Directories only keep extended attributes
-if they are cloned whole. After each call it reads the clone, to correct
-modification times, and to remove snapshots that were added meanwhile.
+### Requirements
 
-**Info** measures each snapshot's logical size and, unless told not to, the
-space that only it uses: APFS's private size on macOS, and the extents that
-`FIEMAP` does not report as shared on Linux. It is the same as what `clonetree
-info` shows. Where the filesystem does not say, or Linux cannot open a file,
-that size is not known. Workers start with the first snapshot and move on to
-later ones when it has nothing ready, so results are mostly in order. Files and
-directories that are removed meanwhile are left out, but a snapshot that is
-removed, or that cannot all be read, makes the whole operation fail.
-
-**Delete** can be canceled or fail partway. Deleting the snapshot again then
-removes the rest. If two deletes of one snapshot run at once, both succeed. On
-macOS their progress can add up to too much, because macOS can tell both that
-they removed the same file.
+The libraries need the same filesystems as the CLI: APFS on macOS, or XFS with
+reflinks or Btrfs on Linux. The source and the clone must be on the same
+filesystem. They run on amd64 and arm64.
 
 ## Go
 
-| Package | |
-| --- | --- |
-| `github.com/sprisa/clonetree/lib/clonefile` | `Clone` |
-| `github.com/sprisa/clonetree/lib/clonetree` | `New`, `List`, `Info` and `Delete` |
+The Go packages need no cgo, so `go build` and cross-compiling work as usual.
+Add the module to your project:
+
+```sh
+go get github.com/sprisa/clonetree/lib
+```
 
 ```go
-import "github.com/sprisa/clonetree/lib/clonetree"
+import (
+	"github.com/sprisa/clonetree/lib/clonefile"
+	"github.com/sprisa/clonetree/lib/clonetree"
+)
 
-var d clonetree.Diagnostics // Optional, like the options.
-snapshot, err := clonetree.New(ctx, ".", "feature", nil, &d)
-if errors.Is(err, fs.ErrExist) {
-	// There is already a snapshot at d.Path.
-}
-fmt.Println(snapshot.Path) // clonetree/feature.clonetree
+// Clone one file or directory. The copies share their data until either one changes.
+err := clonefile.Clone("src", "src-copy")
 
-infos, err := clonetree.Info(ctx, ".", &clonetree.InfoOptions{
-	Progress: func(infos []clonetree.SnapshotInfo) { /* Show them. */ },
-}, nil)
+// Snapshot the current directory into clonetree/feature.clonetree.
+created, err := clonetree.New(ctx, ".", "feature", nil, nil)
+
+// List, measure and delete snapshots.
+snapshots, err := clonetree.List(".", nil)
+infos, err := clonetree.Info(ctx, ".", nil, nil)
 err = clonetree.Delete(ctx, ".", "feature", nil, nil)
 ```
 
-The packages are one module, `github.com/sprisa/clonetree/lib`, which only needs
-the standard library, so it adds none of the CLI's dependencies. Its versions are
-clonetree's.
+pkg.go.dev documents every function, with its options, such as progress
+callbacks, and its errors:
 
-They run the workers, and stop them when the context is done. They need no cgo,
-and building them needs only Go. On other platforms than macOS and Linux, on
-amd64 and arm64, they still compile, and return `errors.ErrUnsupported`.
+- [`github.com/sprisa/clonetree/lib/clonefile`](https://pkg.go.dev/github.com/sprisa/clonetree/lib/clonefile)
+- [`github.com/sprisa/clonetree/lib/clonetree`](https://pkg.go.dev/github.com/sprisa/clonetree/lib/clonetree)
 
-**Notarized macOS programs need an entitlement**:
-`com.apple.security.cs.allow-unsigned-executable-memory`. Without it, macOS on
-Apple silicon stops them at the first call, with no error message. Programs
-that `go build` makes do not need it.
+Notes:
 
-[zigo](https://github.com/sprisa/zigo) builds the libraries for all four
-platforms and generates the code that calls them. Each library's `go.zig` says
-what Go gets. Zig's errors are Go errors too, such as
-`clonefile.ErrUnsupportedFileType`, and some also match Go's own, such as
-`fs.ErrNotExist`.
+- Errors work with `errors.Is`, including Go's own, such as `fs.ErrNotExist`.
+  Pass a `Diagnostics` to also get the path that failed.
+- On platforms other than macOS and Linux, the packages compile, and every call
+  returns `errors.ErrUnsupported`.
+- **Notarized macOS apps need the
+  `com.apple.security.cs.allow-unsigned-executable-memory` entitlement.**
+  Without it, macOS on Apple silicon stops the program at its first call, with
+  no error message. Programs that `go build` makes do not need it.
 
-- All of package `clonefile` but its documentation is generated.
-- So are package `clonetree`'s `List` and most of its types. `New`, `Info` and
-  `Delete` have Go code to report progress while the operation runs, and return
-  the context's error if it is done. The operations' functions are generated
-  too, and private: names in `go.zig` that start with `_` are.
+## Zig
 
-After changing any Zig code, do this and commit the result:
+The repository is a Zig package with two modules, `clonefile` and `clonetree`.
+It needs Zig 0.17.1. Zig has no package registry, so add a release from its
+tag. Releases after 1.4.0 include the package.
 
 ```sh
-cd lib
-go generate .
+zig fetch --save git+https://github.com/sprisa/clonetree#v<version>
 ```
 
-For now, this builds zigo from `../../zigo`, as in the monorepo, including any
-changes there that are not committed.
+In `build.zig`, import the modules:
 
-## Files
+```zig
+const clonetree = b.dependency("clonetree", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("clonefile", clonetree.module("clonefile"));
+exe.root_module.addImport("clonetree", clonetree.module("clonetree"));
+```
 
-| Path | Contents |
-| --- | --- |
-| `<library>/<library>.zig` | Its API |
-| `<library>/darwin.zig`, `linux.zig` | What it does differently on each platform |
-| `<library>/test/` | Its [tests](../TESTING.md#zig-libraries) |
-| `<library>/go.zig` | What its Go package gets |
-| `<library>/zigo.go`, `__zigo__/` | Generated Go code, and the built library |
-| `__zigo__/zig/` | The Go code that both packages use to call their libraries, also generated |
-| `<library>/*.go` | The rest of its Go package, and tests |
-| `clonetree/FailedPath.zig` | The path that a failure is about |
-| `clonetree/snapshots.zig` | Snapshot IDs, finding snapshots, and listing them |
-| `clonetree/create.zig` | Creating them |
-| `clonetree/measure.zig` | Measuring them |
-| `clonetree/remove.zig` | Deleting them |
-| `clonetree/nodes.zig` | The directories that measuring and deleting have to read |
-| `clonetree/sys.zig` | Long paths and memory |
-| `testing/` | What the tests share, and a script to run them on Linux |
+```zig
+const std = @import("std");
+const clonefile = @import("clonefile");
+const clonetree = @import("clonetree");
+
+pub fn main(init: std.process.Init) !void {
+    // Clone one file or directory. The copies share their data until either one changes.
+    try clonefile.clone("src", "src-copy");
+
+    // Snapshot the current directory into clonetree/feature.clonetree.
+    const creator = try clonetree.Creator.create();
+    defer creator.destroy();
+    try creator.clone(init.io, ".", "feature", .{}, null);
+
+    // List snapshots.
+    const snapshots = try clonetree.list(init.arena.allocator(), ".", null);
+    for (snapshots) |snapshot| std.debug.print("{s} {s}\n", .{ snapshot.id, snapshot.path });
+}
+```
+
+New, Info and Delete are objects, so that other threads can read their progress
+while they run: `Creator`, `Measurer` and `Remover`. Create one, call its
+`clone`, `measure` or `delete` once, then `destroy` it.
+
+Zig has no documentation site for packages. Each module's source starts with its
+documentation:
+
+- [`clonefile/clonefile.zig`](clonefile/clonefile.zig)
+- [`clonetree/clonetree.zig`](clonetree/clonetree.zig)
+
+[`testing/package`](testing/package) is a small project that uses the package.
