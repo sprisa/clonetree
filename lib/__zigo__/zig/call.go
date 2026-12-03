@@ -4,6 +4,13 @@ package zig
 
 import "unsafe"
 
+// TextData returns the address of t's first byte, as unsafe.StringData and
+// unsafe.SliceData do, without copying it. Generated functions take text as a
+// string or a []byte.
+func TextData[T ~string | ~[]byte](t T) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&t))
+}
+
 // callArgs are a call's arguments. They can be on the goroutine's stack, and
 // so can what they point to, if those are pointers until the call routine
 // has them: only then can the stack no longer move.
