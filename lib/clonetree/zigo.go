@@ -178,7 +178,7 @@ const (
 // from. If that fails too, left_behind is set. Call this only once.
 //
 // If it is canceled because ctx ends, it returns ctx.Err().
-func creatorClone(ctx context.Context, n unsafe.Pointer, project, id string, options createOptions, diagnostics *Diagnostics) error {
+func creatorClone[TProject, TId ~string | ~[]byte](ctx context.Context, n unsafe.Pointer, project TProject, id TId, options createOptions, diagnostics *Diagnostics) error {
 	if !zigoLib.Available() {
 		return zig.ErrUnsupported
 	}
@@ -201,9 +201,9 @@ func creatorClone(ctx context.Context, n unsafe.Pointer, project, id string, opt
 		r     uint
 	}{
 		a0:    n,
-		a1:    unsafe.Pointer(unsafe.StringData(project)),
+		a1:    zig.TextData(project),
 		a1Len: uintptr(len(project)),
-		a2:    unsafe.Pointer(unsafe.StringData(id)),
+		a2:    zig.TextData(id),
 		a2Len: uintptr(len(id)),
 		a3:    unsafe.Pointer(&options),
 		a4:    unsafe.Pointer(zigoNewDiagnostics),
@@ -340,7 +340,7 @@ func measurerFound(m unsafe.Pointer) []Snapshot {
 // this only once.
 //
 // If it is canceled because ctx ends, it returns ctx.Err().
-func measurerMeasure(ctx context.Context, m unsafe.Pointer, dir string, options measureOptions, diagnostics *Diagnostics) error {
+func measurerMeasure[T ~string | ~[]byte](ctx context.Context, m unsafe.Pointer, dir T, options measureOptions, diagnostics *Diagnostics) error {
 	if !zigoLib.Available() {
 		return zig.ErrUnsupported
 	}
@@ -351,7 +351,7 @@ func measurerMeasure(ctx context.Context, m unsafe.Pointer, dir string, options 
 	defer zigoMemory.Free()
 	zigoNewDiagnostics := zig.CopyOf(diagnostics)
 	// Regular path: it has a std.Io, so it can wait.
-	zigoR := zigoLib.CallIO(ctx, __zigo__.Fn__measurerMeasure, zig.Ptr(m), zig.Ptr(unsafe.Pointer(unsafe.StringData(dir))), uintptr(len(dir)), zig.Ptr(unsafe.Pointer(&options)), zig.Ptr(unsafe.Pointer(zigoNewDiagnostics)), zig.Ptr(zigoMemory.Pointer()))
+	zigoR := zigoLib.CallIO(ctx, __zigo__.Fn__measurerMeasure, zig.Ptr(m), zig.Ptr(zig.TextData(dir)), uintptr(len(dir)), zig.Ptr(unsafe.Pointer(&options)), zig.Ptr(unsafe.Pointer(zigoNewDiagnostics)), zig.Ptr(zigoMemory.Pointer()))
 	zigoCopier := &zig.Copier{}
 	if diagnostics != nil {
 		zigoCopyDiagnostics(zigoCopier, zigoNewDiagnostics)
@@ -417,7 +417,7 @@ func removerCreate() (uintptr, error) {
 // again removes the rest. Call this only once.
 //
 // If it is canceled because ctx ends, it returns ctx.Err().
-func removerDelete(ctx context.Context, r unsafe.Pointer, dir, id string, diagnostics *Diagnostics) error {
+func removerDelete[TDir, TId ~string | ~[]byte](ctx context.Context, r unsafe.Pointer, dir TDir, id TId, diagnostics *Diagnostics) error {
 	if !zigoLib.Available() {
 		return zig.ErrUnsupported
 	}
@@ -439,9 +439,9 @@ func removerDelete(ctx context.Context, r unsafe.Pointer, dir, id string, diagno
 		r     uint
 	}{
 		a0:    r,
-		a1:    unsafe.Pointer(unsafe.StringData(dir)),
+		a1:    zig.TextData(dir),
 		a1Len: uintptr(len(dir)),
-		a2:    unsafe.Pointer(unsafe.StringData(id)),
+		a2:    zig.TextData(id),
 		a2Len: uintptr(len(id)),
 		a3:    unsafe.Pointer(zigoNewDiagnostics),
 		a4:    zigoMemory.Pointer(),
@@ -477,7 +477,7 @@ func removerProgress(r unsafe.Pointer) uint64 {
 // directory, in the order of their directories' names. That is not quite the
 // order of their IDs: a-b is before a. A missing directory has none. It does
 // not read the snapshots, so it is quick.
-func List(dir string, diagnostics *Diagnostics) ([]Snapshot, error) {
+func List[T ~string | ~[]byte](dir T, diagnostics *Diagnostics) ([]Snapshot, error) {
 	var zigoOut []Snapshot
 	if !zigoLib.Available() {
 		return zigoOut, zig.ErrUnsupported
@@ -495,7 +495,7 @@ func List(dir string, diagnostics *Diagnostics) ([]Snapshot, error) {
 		a4 uintptr
 		_  [1]uintptr
 	}{
-		a0: zig.Ptr(unsafe.Pointer(unsafe.StringData(dir))),
+		a0: zig.Ptr(zig.TextData(dir)),
 		a1: uintptr(len(dir)),
 		a2: zig.Ptr(unsafe.Pointer(zigoNewDiagnostics)),
 		a3: unsafe.Pointer(&zigoOut),

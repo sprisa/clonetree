@@ -50,7 +50,9 @@ type Image struct {
 	RelocsAt, ImportsAt, SymbolsAt uint32
 	// MemSize is the size of the library in memory.
 	MemSize uint64
-	// Segments lists the library's memory ranges and their permissions.
+	// Segments lists the library's memory ranges and their permissions. A
+	// segment can be in parts, one after another, so that Data has no long
+	// runs of zeros.
 	Segments []Segment
 	// AuxvOffset is where the loader writes the process's auxiliary vector
 	// entries for Zig's getauxval, as (type, value) pairs; -1 if nowhere.
