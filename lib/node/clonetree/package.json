@@ -1,6 +1,6 @@
 {
   "name": "@clonetree/clonetree",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Copy-on-write snapshots of a project directory, as the clonetree CLI makes them, on macOS (APFS) and Linux (XFS, Btrfs)",
   "keywords": [
     "apfs",
