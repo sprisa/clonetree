@@ -6,8 +6,6 @@
 // in the monorepo.
 package lib
 
-// TODO: Before releasing these, use a released version of zigo instead, and
-// check in CI that generating them again changes nothing.
 //go:generate env GOWORK=off go build -C ../../zigo -o ../clonetree/lib/.zig-cache/zigo .
 //go:generate -command zigo ./.zig-cache/zigo
 //go:generate zigo clonefile/go.zig clonetree/go.zig
