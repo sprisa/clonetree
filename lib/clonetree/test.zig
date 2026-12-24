@@ -5,4 +5,5 @@ test {
     _ = @import("test/delete.zig");
     _ = @import("test/info.zig");
     _ = @import("test/new.zig");
+    _ = @import("test/usage.zig");
 }

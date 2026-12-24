@@ -296,6 +296,46 @@ func TestProgress(t *testing.T) {
 	}
 }
 
+func TestUsage(t *testing.T) {
+	dir := project(t)
+	if _, err := New(t.Context(), dir, "x", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if _, err := New(t.Context(), dir, "x", &NewOptions{Dir: other}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, snapshots := range []string{filepath.Join(dir, "clonetree"), other} {
+		snapshot := filepath.Join(snapshots, "x.clonetree")
+		for i := range 12 {
+			write(t, filepath.Join(snapshot, "out", fmt.Sprint(i)), strings.Repeat("n", 256<<10))
+		}
+		write(t, filepath.Join(snapshot, "README"), strings.Repeat("r", 1<<20))
+	}
+	syscall.Sync()
+
+	size := func(n uint64) *uint64 { return &n }
+	for given, want := range map[string][]UsageEntry{
+		dir: {{"out", true, 3 << 20, size(3 << 20)}, {"README", false, 1 << 20, size(0)}},
+		// It is not known where the project is.
+		other: {{"out", true, 3 << 20, nil}, {"README", false, 1 << 20, nil}},
+	} {
+		usage, err := Usage(t.Context(), given, "x", nil)
+		if err != nil || usage.PrivateSize < 4<<20 || !reflect.DeepEqual(usage.Entries, want) {
+			t.Errorf("%s: %+v, %v", given, usage, err)
+		}
+	}
+	var d Diagnostics
+	if _, err := Usage(t.Context(), dir, "y", &d); !errors.Is(err, fs.ErrNotExist) || filepath.Base(d.Path) != "y.clonetree" {
+		t.Errorf("%v, %+v", err, d)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Usage(ctx, dir, "x", nil); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+}
+
 func TestCancel(t *testing.T) {
 	dir := project(t)
 	large(t, dir, 6000)

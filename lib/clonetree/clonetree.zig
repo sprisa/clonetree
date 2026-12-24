@@ -38,6 +38,11 @@ pub const State = measure.State;
 
 pub const Remover = @import("remove.zig").Remover;
 
+const usage_file = @import("usage.zig");
+pub const usage = usage_file.usage;
+pub const SnapshotUsage = usage_file.SnapshotUsage;
+pub const UsageEntry = usage_file.UsageEntry;
+
 pub const Error = sys.Error;
 pub const Snapshot = snapshots.Snapshot;
 

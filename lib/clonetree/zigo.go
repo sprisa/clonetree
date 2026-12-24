@@ -86,6 +86,30 @@ type Snapshot struct {
 	Path string
 }
 
+// What a snapshot uses that nothing else does.
+type SnapshotUsage struct {
+	// What deleting it would free, roughly. It does not include the
+	// filesystem's own data.
+	PrivateSize uint64
+	// The files and directories that use most of it, up to 10, with the largest
+	// first. None is in another, so what they do not add up to is elsewhere.
+	Entries []UsageEntry
+}
+
+// A file or directory in a snapshot, and what only the snapshot uses in it.
+type UsageEntry struct {
+	// Its path in the snapshot.
+	Path string
+	// If so, its sizes include everything in it.
+	Directory   bool
+	PrivateSize uint64
+	// How much of it is in files that the project does not have at the same
+	// path. The rest is in files that differ from the project's. It is null if
+	// it is not known where the project is, as the snapshot is not in its
+	// clonetree directory.
+	MissingSize *uint64
+}
+
 // createOptions is the struct create.Options.
 type createOptions struct {
 	// The directory to create the snapshot in, if not the project's clonetree
@@ -313,7 +337,7 @@ func measurerFound(m unsafe.Pointer) []Snapshot {
 	var zigoOut []Snapshot
 	zigoMemory := zig.NewMemory(zigoLib, __zigo__.Fn_zigo_free_memory)
 	defer zigoMemory.Free()
-	// Regular path: on linux/amd64, it calls zigo.values.write__func_18, which
+	// Regular path: on linux/amd64, it calls zigo.values.write__func_19, which
 	// is unbounded: it loops.
 	zigoCall := struct {
 		a0 uintptr
@@ -485,7 +509,7 @@ func List[T ~string | ~[]byte](dir T, diagnostics *Diagnostics) ([]Snapshot, err
 	zigoMemory := zig.NewMemory(zigoLib, __zigo__.Fn_zigo_free_memory)
 	defer zigoMemory.Free()
 	zigoNewDiagnostics := zig.CopyOf(diagnostics)
-	// Regular path: on linux/amd64, it calls zigo.values.write__func_18, which
+	// Regular path: on linux/amd64, it calls zigo.values.write__func_19, which
 	// is unbounded: it loops.
 	zigoCall := struct {
 		a0 uintptr
@@ -516,6 +540,53 @@ func List[T ~string | ~[]byte](dir T, diagnostics *Diagnostics) ([]Snapshot, err
 	return zigoOut, zig.ErrorNamed(zigoR)
 }
 
+// Finds what uses the most in the snapshot with this ID, which can be in dir or
+// in its clonetree directory. It fails with OperationUnsupported if it cannot
+// find out what a file shares: the filesystem does not say or, on Linux, the
+// file cannot be opened.
+//
+// If it is canceled because ctx ends, it returns ctx.Err().
+func Usage[TDir, TId ~string | ~[]byte](ctx context.Context, dir TDir, id TId, diagnostics *Diagnostics) (SnapshotUsage, error) {
+	var zigoOut SnapshotUsage
+	if !zigoLib.Available() {
+		return zigoOut, zig.ErrUnsupported
+	}
+	if ctx.Err() != nil {
+		return zigoOut, ctx.Err()
+	}
+	zigoMemory := zig.NewMemory(zigoLib, __zigo__.Fn_zigo_free_memory)
+	defer zigoMemory.Free()
+	zigoNewDiagnostics := zig.CopyOf(diagnostics)
+	// Regular path: it has a std.Io, so it can wait.
+	zigoArgs := &struct {
+		a0    unsafe.Pointer
+		a0Len uintptr
+		a1    unsafe.Pointer
+		a1Len uintptr
+		a2    unsafe.Pointer
+		a3    unsafe.Pointer
+		a4    unsafe.Pointer
+		r     uint
+	}{
+		a0:    zig.TextData(dir),
+		a0Len: uintptr(len(dir)),
+		a1:    zig.TextData(id),
+		a1Len: uintptr(len(id)),
+		a2:    unsafe.Pointer(zigoNewDiagnostics),
+		a3:    unsafe.Pointer(&zigoOut),
+		a4:    zigoMemory.Pointer(),
+	}
+	zigoLib.CallIO(ctx, __zigo__.Fn_usage, zig.Ptr(unsafe.Pointer(zigoArgs)))
+	zigoCopier := &zig.Copier{}
+	if diagnostics != nil {
+		zigoCopyDiagnostics(zigoCopier, zigoNewDiagnostics)
+		*diagnostics = *zigoNewDiagnostics
+	}
+	zigoCopySnapshotUsage(zigoCopier, &zigoOut)
+	runtime.KeepAlive(zigoArgs)
+	return zigoOut, zig.CanceledBy(ctx, zig.ErrorNamed(uintptr(zigoArgs.r)))
+}
+
 // zigoCopyDiagnostics copies what v points to, which Zig owns, to Go's
 // memory.
 func zigoCopyDiagnostics(c *zig.Copier, v *Diagnostics) {
@@ -541,4 +612,20 @@ func zigoCopySnapshot(c *zig.Copier, v *Snapshot) {
 // memory.
 func zigoCopyMeasured(c *zig.Copier, v *Measured) {
 	zig.CopyPointer(&v.PrivateSize)
+}
+
+// zigoCopySnapshotUsage copies what v points to, which Zig owns, to Go's
+// memory.
+func zigoCopySnapshotUsage(c *zig.Copier, v *SnapshotUsage) {
+	zig.CopySlice(&v.Entries)
+	for i := range v.Entries {
+		zigoCopyUsageEntry(c, &v.Entries[i])
+	}
+}
+
+// zigoCopyUsageEntry copies what v points to, which Zig owns, to Go's
+// memory.
+func zigoCopyUsageEntry(c *zig.Copier, v *UsageEntry) {
+	c.String(&v.Path)
+	zig.CopyPointer(&v.MissingSize)
 }

@@ -39,6 +39,7 @@ directory `clonetree/feature.clonetree` inside it.
 | New | Clones the project, except other snapshots, into a new snapshot. If it fails or you cancel it, it removes the partial snapshot. | `clonetree new` |
 | List | Returns the snapshots. It does not read them, so it is instant. | `clonetree ls` |
 | Info | Measures each snapshot: the size of its files, and the disk space that only it uses. | `clonetree info` |
+| Usage | Finds which files and directories in a snapshot use most of its disk space. | `clonetree usage` |
 | Delete | Removes a snapshot. If it stops partway, deleting it again removes the rest. | `clonetree delete` |
 
 New, Info and Delete use several threads, report progress while they run, and

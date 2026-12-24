@@ -75,6 +75,7 @@ Back in the original directory, list, measure, or remove your workspaces:
 ```sh
 clonetree ls                 # Instant: IDs and paths
 clonetree info               # Measures sizes, with live progress per snapshot
+clonetree usage my-feature   # Shows what uses the most disk space in it
 clonetree delete my-feature  # Removes the workspace, including its local changes
 ```
 
@@ -192,6 +193,26 @@ clonetree info --size-only
 ```
 
 This shows `ID` and `SIZE` (logical size). It still walks the files.
+
+### See what uses the space
+
+`clonetree usage <id>` shows where a snapshot's `DISK USED` is:
+
+```
+$ clonetree usage my-feature
+ DISK USED   IN ROOT       PATH
+  46.1 GiB   missing       app/.zig-cache/o/
+   8.2 GiB   missing       app/bin/
+   1.1 GiB   differs       data/fixtures.db
+   1.6 GiB                 everything else
+```
+
+- `missing`: only the snapshot has it, such as build output.
+- `differs`: both have it, but one of them changed it. If the original did, the snapshot
+  keeps the old version.
+
+Space that a snapshot shares with another one is left out, even if the original no longer has
+those files. It counts for the last snapshot that has them, once you delete the others.
 
 `new` reports clone time and estimated additional disk usage.
 

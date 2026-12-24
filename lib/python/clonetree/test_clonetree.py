@@ -94,6 +94,34 @@ class Test(unittest.TestCase):
         self.assertFalse(os.path.exists(snapshot.path))
         self.assertEqual(clonetree.list(p()), [])
 
+    def test_finds_what_uses_the_most_in_a_snapshot(self):
+        p = self.project()
+        self.require_cloning(p)
+        clonetree.new(p(), "x")
+        clonetree.new(p(), "x", dir=p("other"))
+        for snapshot in ("clonetree/x.clonetree", "other/x.clonetree"):
+            os.mkdir(p(f"{snapshot}/out"))
+            files = [(f"out/{i}", 256 << 10) for i in range(12)] + [("README.md", 1 << 20)]
+            for name, size in files:
+                with open(p(f"{snapshot}/{name}"), "w") as f:
+                    f.write("x" * size)
+                    f.flush()
+                    os.fsync(f.fileno())
+        usage = clonetree.usage(p(), "x")
+        self.assertGreaterEqual(usage.private_size, 4 << 20)
+        self.assertEqual(
+            usage.entries,
+            [
+                clonetree.UsageEntry("out", True, 3 << 20, 3 << 20),
+                clonetree.UsageEntry("README.md", False, 1 << 20, 0),
+            ],
+        )
+        # It is not known where the project is.
+        self.assertEqual([e.missing_size for e in clonetree.usage(p("other"), "x").entries], [None, None])
+        with self.assertRaises(clonetree.Error) as caught:
+            clonetree.usage(p(), "missing")
+        self.assertEqual(caught.exception.code, "FileNotFound")
+
     def test_creates_in_another_directory(self):
         p = self.project()
         self.require_cloning(p)

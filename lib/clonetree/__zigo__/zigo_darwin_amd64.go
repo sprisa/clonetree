@@ -16,35 +16,36 @@ var data string
 // Image is the Zig library for this platform.
 var Image = &zig.Image{
 	Data:       data,
-	RelocsAt:   97610,
-	ImportsAt:  97854,
-	SymbolsAt:  98273,
-	MemSize:    110424,
+	RelocsAt:   120188,
+	ImportsAt:  120438,
+	SymbolsAt:  120857,
+	MemSize:    135064,
 	AuxvOffset: -1,
 	Segments: []zig.Segment{
 		{Start: 0, End: 5760, Data: 0, Size: 0, Writable: false, Executable: true},
-		{Start: 5760, End: 100392, Data: 0, Size: 94020, Writable: false, Executable: true},
-		{Start: 102400, End: 102408, Data: 94020, Size: 0, Writable: false, Executable: false},
-		{Start: 106496, End: 109496, Data: 94020, Size: 2683, Writable: true, Executable: false},
-		{Start: 109496, End: 110424, Data: 96703, Size: 907, Writable: true, Executable: false},
+		{Start: 5760, End: 122952, Data: 0, Size: 116534, Writable: false, Executable: true},
+		{Start: 126976, End: 126984, Data: 116534, Size: 0, Writable: false, Executable: false},
+		{Start: 131072, End: 134088, Data: 116534, Size: 2699, Writable: true, Executable: false},
+		{Start: 134088, End: 135064, Data: 119233, Size: 955, Writable: true, Executable: false},
 	},
 }
 
 // Offsets of the exported functions in the image.
 const (
-	Fn__creatorClone     = 5824
-	Fn__creatorCreate    = 62272
-	Fn__creatorDestroy   = 60752
-	Fn__creatorProgress  = 61008
-	Fn__measurerCreate   = 60560
-	Fn__measurerDestroy  = 44448
-	Fn__measurerFound    = 45200
-	Fn__measurerMeasure  = 45248
-	Fn__measurerMeasured = 44464
-	Fn__removerCreate    = 44256
-	Fn__removerDelete    = 5760
-	Fn__removerDestroy   = 27472
-	Fn__removerProgress  = 27632
-	Fn_list              = 5888
-	Fn_zigo_free_memory  = 6304
+	Fn__creatorClone     = 5888
+	Fn__creatorCreate    = 63312
+	Fn__creatorDestroy   = 61792
+	Fn__creatorProgress  = 62048
+	Fn__measurerCreate   = 61600
+	Fn__measurerDestroy  = 45136
+	Fn__measurerFound    = 46048
+	Fn__measurerMeasure  = 46096
+	Fn__measurerMeasured = 45152
+	Fn__removerCreate    = 44944
+	Fn__removerDelete    = 5824
+	Fn__removerDestroy   = 28048
+	Fn__removerProgress  = 28208
+	Fn_list              = 5952
+	Fn_usage             = 5760
+	Fn_zigo_free_memory  = 6368
 )
