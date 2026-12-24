@@ -127,6 +127,7 @@ func command() *cli.Command {
 			},
 			{
 				Name:          "delete",
+				Aliases:       []string{"remove"},
 				Usage:         "Remove a snapshot and its changes",
 				ArgsUsage:     "<id>",
 				ShellComplete: completeSnapshotIDs,
