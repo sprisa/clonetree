@@ -35,6 +35,12 @@ impl Project {
         fs::write(path, data).unwrap();
     }
 
+    /// Writes this many bytes, so that the filesystem knows what they use.
+    fn write_synced(&self, name: &str, size: usize) {
+        self.write(name, &"x".repeat(size));
+        fs::File::open(self.path(name)).unwrap().sync_all().unwrap();
+    }
+
     /// Whether cloning works here.
     fn clones(&self) -> bool {
         match new(&self.0, "probe", NewOptions::default()) {
@@ -152,6 +158,48 @@ fn creates_lists_measures_and_deletes() {
     );
     assert!(!path.exists());
     assert_eq!(list(&project.0).unwrap(), vec![]);
+}
+
+#[test]
+fn finds_what_uses_the_most() {
+    let project = Project::new();
+    if !project.clones() {
+        return;
+    }
+    let other = project.path("other");
+    new(&project.0, "x", NewOptions::default()).unwrap();
+    let options = NewOptions {
+        dir: Some(&other),
+        ..Default::default()
+    };
+    new(&project.0, "x", options).unwrap();
+    for snapshot in ["clonetree/x.clonetree", "other/x.clonetree"] {
+        for i in 0..12 {
+            project.write_synced(&format!("{snapshot}/out/{i}"), 256 << 10);
+        }
+        project.write_synced(&format!("{snapshot}/README.md"), 1 << 20);
+    }
+    let entry = |path: &str, directory, private_size, missing_size| UsageEntry {
+        path: path.into(),
+        directory,
+        private_size,
+        missing_size,
+    };
+    let usage = super::usage(&project.0, "x").unwrap();
+    assert!(usage.private_size >= 4 << 20);
+    assert_eq!(
+        usage.entries,
+        [
+            entry("out", true, 3 << 20, Some(3 << 20)),
+            entry("README.md", false, 1 << 20, Some(0))
+        ]
+    );
+    // It is not known where the project is.
+    let elsewhere = super::usage(&other, "x").unwrap();
+    assert!(elsewhere.entries.iter().all(|e| e.missing_size.is_none()));
+    assert_eq!(elsewhere.entries.len(), 2);
+    let err = super::usage(&project.0, "missing").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::FileNotFound);
 }
 
 #[test]

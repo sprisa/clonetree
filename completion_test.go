@@ -32,16 +32,18 @@ func TestCompletionScripts(t *testing.T) {
 	}
 }
 
-func TestDeleteCompletesSnapshotIDs(t *testing.T) {
+func TestCompletesSnapshotIDs(t *testing.T) {
 	project := fixture(t)
 	for _, id := range []string{"alpha", "beta"} {
 		write(t, filepath.Join(project, "clonetree", id+".clonetree", "data"), "x")
 	}
 	t.Chdir(fixture(t))
 	for _, dir := range []string{filepath.Join(project, "clonetree"), project} {
-		output, err := runCLI(t, "--dir", dir, "delete", "--generate-shell-completion")
-		if err != nil || output != "alpha\nbeta\n" {
-			t.Fatalf("--dir %s: %q, %v", dir, output, err)
+		for _, command := range []string{"delete", "usage"} {
+			output, err := runCLI(t, "--dir", dir, command, "--generate-shell-completion")
+			if err != nil || output != "alpha\nbeta\n" {
+				t.Fatalf("--dir %s %s: %q, %v", dir, command, output, err)
+			}
 		}
 	}
 	output, err := runCLI(t, "--dir", project, "delete", "--no", "--generate-shell-completion")

@@ -18,6 +18,10 @@ pub fn info(_: &Path, _: InfoOptions) -> Result<Vec<SnapshotInfo>, Error> {
     unsupported()
 }
 
+pub fn usage(_: &Path, _: &str) -> Result<SnapshotUsage, Error> {
+    unsupported()
+}
+
 pub fn delete(_: &Path, _: &str, _: DeleteOptions) -> Result<(), Error> {
     unsupported()
 }

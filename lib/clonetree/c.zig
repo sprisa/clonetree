@@ -89,6 +89,42 @@ pub export fn clonetree_list(
     return 0;
 }
 
+pub const UsageEntry = extern struct {
+    path: String,
+    directory: bool,
+    private_size: u64,
+    missing_size: u64,
+    missing_size_known: bool,
+};
+
+/// Finds what uses the most in the snapshot with this ID, as clonetree.usage
+/// does, calling each with every entry, and setting private_size to the
+/// snapshot's. It reads the whole snapshot, on the thread that called it.
+pub export fn clonetree_usage(
+    dir: [*:0]const u8,
+    id: [*:0]const u8,
+    each: *const fn (*const UsageEntry, ?*anyopaque) callconv(.c) void,
+    context: ?*anyopaque,
+    private_size: *u64,
+    diagnostics: *Diagnostics,
+) c_int {
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    var d: clonetree.Diagnostics = .{};
+    defer diagnostics.set(d);
+    const io = Io.Threaded.global_single_threaded.io();
+    const usage = clonetree.usage(arena.allocator(), io, std.mem.span(dir), std.mem.span(id), &d) catch |err| return code(err);
+    for (usage.entries) |entry| each(&.{
+        .path = .of(entry.path),
+        .directory = entry.directory,
+        .private_size = entry.private_size,
+        .missing_size = entry.missing_size orelse 0,
+        .missing_size_known = entry.missing_size != null,
+    }, context);
+    private_size.* = usage.private_size;
+    return 0;
+}
+
 pub const NewProgress = extern struct {
     /// Waiting, counting, cloning, checking or removing, from 0.
     phase: u8,

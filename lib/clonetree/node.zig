@@ -30,6 +30,17 @@ const exports = struct {
         return napi.Operation(List).start(env, .{ .dir = dir }, null);
     }
 
+    /// usage(dir, id)
+    pub fn usage(env: napi.Env, cb: napi.CallbackInfo) callconv(.c) napi.Value {
+        const argv = napi.args(2, env, cb);
+        const dir = napi.path(env, argv[0]) orelse return null;
+        const id = napi.cString(env, argv[1], "InvalidId") orelse {
+            allocator.free(dir);
+            return null;
+        };
+        return napi.Operation(Usage).start(env, .{ .dir = dir, .id = id }, null);
+    }
+
     /// info(dir, sizeOnly, onProgress, cancel)
     pub fn info(env: napi.Env, cb: napi.CallbackInfo) callconv(.c) napi.Value {
         const argv = napi.args(4, env, cb);
@@ -259,6 +270,61 @@ const List = struct {
         allocator.free(job.dir);
         for (job.snapshots.items) |s| s.deinit();
         job.snapshots.deinit(allocator);
+    }
+};
+
+const Usage = struct {
+    dir: [:0]u8,
+    id: [:0]u8,
+    arena: std.heap.ArenaAllocator = .init(allocator),
+    code: c_int = 0,
+    d: c.Diagnostics = std.mem.zeroes(c.Diagnostics),
+    private_size: u64 = 0,
+    /// Their paths are in arena.
+    entries: std.ArrayList(c.UsageEntry) = .empty,
+    out_of_memory: bool = false,
+
+    pub const Progress = void;
+
+    pub fn run(job: *Usage, _: anytype) void {
+        job.code = c.clonetree_usage(job.dir.ptr, job.id.ptr, each, job, &job.private_size, &job.d);
+    }
+
+    fn each(e: *const c.UsageEntry, context: ?*anyopaque) callconv(.c) void {
+        const job: *Usage = @ptrCast(@alignCast(context));
+        job.add(e.*) catch {
+            job.out_of_memory = true;
+        };
+    }
+
+    fn add(job: *Usage, e: c.UsageEntry) error{OutOfMemory}!void {
+        var entry = e;
+        entry.path.ptr = (try job.arena.allocator().dupe(u8, bytes(e.path))).ptr;
+        try job.entries.append(job.arena.allocator(), entry);
+    }
+
+    pub fn settle(job: *Usage, env: napi.Env) napi.Settled {
+        if (job.code != 0) return .{ .reject = failure(env, job.code, &job.d) };
+        if (job.out_of_memory) return .{ .reject = napi.errorValue(env, "OutOfMemory") };
+        return .{ .resolve = napi.object(env, .{
+            .privateSize = napi.number(env, job.private_size),
+            .entries = napi.array(env, job.entries.items, entryValue),
+        }) };
+    }
+
+    fn entryValue(env: napi.Env, e: *const c.UsageEntry) napi.Value {
+        return napi.object(env, .{
+            .path = napi.string(env, bytes(e.path)),
+            .directory = napi.boolean(env, e.directory),
+            .privateSize = napi.number(env, e.private_size),
+            .missingSize = napi.maybeNumber(env, e.missing_size, e.missing_size_known),
+        });
+    }
+
+    pub fn deinit(job: *Usage, _: napi.Env) void {
+        allocator.free(job.dir);
+        allocator.free(job.id);
+        job.arena.deinit();
     }
 };
 

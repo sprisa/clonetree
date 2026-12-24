@@ -25,5 +25,6 @@ const (
 	Fn__removerDestroy   = 0
 	Fn__removerProgress  = 0
 	Fn_list              = 0
+	Fn_usage             = 0
 	Fn_zigo_free_memory  = 0
 )

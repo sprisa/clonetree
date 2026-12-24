@@ -122,6 +122,24 @@ var commandDocs = map[string]commandDoc{
 			}},
 		},
 	},
+	"usage": {
+		summary: "Show which files and directories use most of the disk space that only this snapshot takes.",
+		examples: [][2]string{
+			{"clonetree usage my-feature", "What takes up space in my-feature"},
+		},
+		globals: []string{"dir", "no-progress"},
+		sections: []helpSection{
+			{title: "In root", rows: [][2]string{
+				{"missing", "Only the snapshot has it, such as build output"},
+				{"differs", "Both have it, but either one changed since"},
+			}},
+			{title: "Good to know", bullets: []string{
+				"The rows add up to DISK USED in clonetree info: what deleting the snapshot would free.",
+				"Space that it shares with another snapshot is left out, even if the root no longer has it.",
+				projectNote,
+			}},
+		},
+	},
 	"delete": {
 		summary: "Remove a snapshot, including any changes made inside it.",
 		examples: [][2]string{
