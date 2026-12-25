@@ -106,6 +106,39 @@ Deleting a clone of the cloning workload took 8.05s (medians of four), with
 As with reads, APFS serializes much of the work. Past four workers, contention
 costs more than the extra workers save.
 
+### Usage and compaction
+
+`usage` reads one snapshot with one reader, and `compact` reads every snapshot
+with four, each taking a whole snapshot at a time. Both keep what they find in
+arrays with one field each, and names in one buffer, which double in size as
+needed. They reuse one path buffer and one read buffer. So all 7 snapshots below
+take 140 allocations.
+
+On a monorepo with 7 snapshots and 370 GiB of logical file data, on December 24,
+2026, with warm caches:
+
+| Command | Wall time | Process CPU | Instructions | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| `usage`, 307,000 entries | **1.9s** | 1.7s | 27 billion | 14 MiB |
+| `compact`, before it asks | **11s** | 21s | 251 billion | 33 MiB |
+
+- A C program that only lists the same snapshot, with private sizes, takes
+  1.8–1.9s. So nearly all of `usage` is the kernel's work.
+- With caches that are not warm, `usage` took 10–15s.
+- One reader took 22–28s for `compact`. Eight took 9s, or 18s in another run, with
+  27–36s of CPU time.
+- Snapshots often share a file that differs in place from the root's. `compact`
+  compares each such pair once, whichever snapshot it finds it in first. Comparing
+  them for every snapshot took 46s of CPU time.
+
+Allocating room for a whole snapshot at the start took 135 MiB for `compact`, as
+safe builds of Zig write to all the memory they allocate, used or not.
+
+These did not help, so clonetree does not do them: asking `getattrlistbulk` for
+fewer attributes, a 256 KiB buffer instead of 64 KiB, opening directories from
+their open parent instead of by path, and skipping directories that the root does
+not have.
+
 ### Live progress estimates
 
 Interactive `info` runs record each snapshot's entry count in the user cache

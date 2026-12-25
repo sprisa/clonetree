@@ -24,15 +24,20 @@ pub const Sizes = struct {
     missing: u64 = 0,
 };
 
-/// A directory, or a file that counts for something.
-pub const Node = struct {
-    /// The index of the directory that it is in. The snapshot's own is 0.
-    parent: usize,
-    name: clonefile.Path,
+/// A directory, or a file that counts for something. The snapshot's own
+/// directory is first. What is in a directory is after it, all together.
+const Node = struct {
+    /// The index of the directory that it is in.
+    parent: u32,
+    /// Where its name is in names, which ends in a 0 byte.
+    name: u32,
+    /// The index of the first thing in it, if it is a directory.
+    first: u32 = 0,
+    depth: u16,
     directory: bool,
-    depth: usize,
-    /// A directory's include everything in it.
-    sizes: Sizes = .{},
+    // A directory's include everything in it, once they are added up.
+    size: u64 = 0,
+    missing: u64 = 0,
 };
 
 /// Opens the project whose clonetree directory has the snapshots, given the
@@ -50,49 +55,199 @@ pub fn openProject(dir: clonefile.Path, nested: bool) ?os.fd_t {
     return os.openDir(os.cwd, path) catch null;
 }
 
-/// Reads the snapshot called name in base, whose path is parent. Directories are
-/// before what is in them. visitor points to something whose want is what to read about files, and
-/// whose visit returns the sizes of one that is not a directory.
-pub fn walk(gpa: Allocator, io: std.Io, base: os.fd_t, parent: []const u8, name: clonefile.Path, project: ?os.fd_t, visitor: anytype, failed: *FailedPath) Error![]Node {
-    var nodes: std.ArrayList(Node) = .empty;
-    try nodes.append(gpa, .{ .parent = 0, .name = name, .directory = true, .depth = 0 });
-    const files = try gpa.create(os.Files);
-    var index: usize = 0;
-    while (index < nodes.items.len) : (index += 1) {
-        if (!nodes.items[index].directory) continue;
-        io.checkCancel() catch |err| return failed.fail(err, &.{ parent, name });
-        const path = try pathOf(gpa, nodes.items, index);
-        const fd = sys.openBeneath(base, path) catch |err| switch (err) {
-            // It was removed or replaced, so it uses no space.
-            error.FileNotFound, error.NotDir, error.SymLinkLoop => if (index == 0) return failed.fail(err, &.{ parent, path }) else continue,
-            else => return failed.fail(err, &.{ parent, path }),
-        };
-        files.init(fd, @TypeOf(visitor.*).want) catch |err| return failed.fail(err, &.{ parent, path });
-        defer files.deinit();
-        var original: Original = .{ .project = project, .path = path[name.len..] };
-        defer original.deinit();
-        while (files.next() catch |err| return failed.fail(err, &.{ parent, path })) |file| {
-            const directory = file.type == .directory;
-            const sizes: Sizes = if (directory) .{} else visitor.visit(fd, file, &original) catch |err|
-                return failed.fail(err, &.{ parent, path, file.name });
-            if (sizes.size == 0 and !directory) continue;
-            try nodes.append(gpa, .{
-                .parent = index,
-                .name = try gpa.dupeSentinel(u8, file.name, 0),
-                .directory = directory,
-                .depth = nodes.items[index].depth + 1,
-                .sizes = sizes,
-            });
+/// What walk finds. Its memory is reused for one directory after another.
+pub const Tree = struct {
+    gpa: Allocator,
+    nodes: std.MultiArrayList(Node) = .empty,
+    names: std.ArrayList(u8) = .empty,
+    /// The path of the directory that is being read.
+    path: std.ArrayList(u8) = .empty,
+    files: os.Files = undefined,
+
+    /// This doubles as needed. It is not large, as safe builds write to all of
+    /// what they allocate, so that it would take memory even if it is not used.
+    const initial_nodes = 4 << 10;
+
+    pub fn create(gpa: Allocator) error{OutOfMemory}!*Tree {
+        const tree = try gpa.create(Tree);
+        errdefer gpa.destroy(tree);
+        tree.* = .{ .gpa = gpa };
+        errdefer tree.nodes.deinit(gpa);
+        try tree.nodes.ensureTotalCapacity(gpa, initial_nodes);
+        try tree.names.ensureTotalCapacity(gpa, initial_nodes * 16);
+        return tree;
+    }
+
+    pub fn destroy(tree: *Tree) void {
+        tree.nodes.deinit(tree.gpa);
+        tree.names.deinit(tree.gpa);
+        tree.path.deinit(tree.gpa);
+        tree.gpa.destroy(tree);
+    }
+
+    fn add(tree: *Tree, name: []const u8, node: Node) error{OutOfMemory}!void {
+        var new = node;
+        new.name = std.math.cast(u32, tree.names.items.len) orelse return error.OutOfMemory;
+        if (tree.nodes.len == std.math.maxInt(u32)) return error.OutOfMemory;
+        try tree.names.appendSlice(tree.gpa, name);
+        try tree.names.append(tree.gpa, 0);
+        try tree.nodes.append(tree.gpa, new);
+    }
+
+    pub fn nameOf(tree: *const Tree, index: usize) [:0]const u8 {
+        const rest = tree.names.items[tree.nodes.items(.name)[index]..];
+        return rest[0..std.mem.indexOfScalar(u8, rest, 0).? :0];
+    }
+
+    /// Reads the snapshot called name in base, whose path is parent. visitor
+    /// points to something whose want is what to read about files, and whose
+    /// visit returns the sizes of one that is not a directory.
+    pub fn walk(tree: *Tree, io: std.Io, base: os.fd_t, parent: []const u8, name: clonefile.Path, project: ?os.fd_t, visitor: anytype, failed: *FailedPath) Error!void {
+        try tree.add(name, .{ .parent = 0, .name = 0, .depth = 0, .directory = true });
+        var index: usize = 0;
+        while (index < tree.nodes.len) : (index += 1) {
+            const node = tree.nodes.get(index);
+            if (!node.directory) continue;
+            io.checkCancel() catch |err| return failed.fail(err, &.{ parent, name });
+            const path = try tree.pathOf(index);
+            const fd = sys.openBeneath(base, path) catch |err| switch (err) {
+                // It was removed or replaced, so it uses no space.
+                error.FileNotFound, error.NotDir, error.SymLinkLoop => if (index == 0) return failed.fail(err, &.{ parent, path }) else continue,
+                else => return failed.fail(err, &.{ parent, path }),
+            };
+            tree.files.init(fd, @TypeOf(visitor.*).want) catch |err| return failed.fail(err, &.{ parent, path });
+            defer tree.files.deinit();
+            var original: Original = .{ .project = project, .path = path[name.len..] };
+            defer original.deinit();
+            tree.nodes.items(.first)[index] = @intCast(tree.nodes.len);
+            while (tree.files.next() catch |err| return failed.fail(err, &.{ parent, path })) |file| {
+                const directory = file.type == .directory;
+                const sizes: Sizes = if (directory) .{} else visitor.visit(fd, file, &original) catch |err|
+                    return failed.fail(err, &.{ parent, path, file.name });
+                if (sizes.size == 0 and !directory) continue;
+                try tree.add(file.name, .{
+                    .parent = @intCast(index),
+                    .name = undefined,
+                    .depth = node.depth +| 1,
+                    .directory = directory,
+                    .size = sizes.size,
+                    .missing = sizes.missing,
+                });
+            }
         }
     }
-    while (index > 1) {
-        index -= 1;
-        const node = nodes.items[index];
-        nodes.items[node.parent].sizes.size +|= node.sizes.size;
-        nodes.items[node.parent].sizes.missing +|= node.sizes.missing;
+
+    /// Adds what is in directories to their sizes.
+    pub fn addUp(tree: *Tree) void {
+        const parents = tree.nodes.items(.parent);
+        for ([_][]u64{ tree.nodes.items(.size), tree.nodes.items(.missing) }) |sizes| {
+            var index = tree.nodes.len;
+            while (index > 1) {
+                index -= 1;
+                sizes[parents[index]] +|= sizes[index];
+            }
+        }
     }
-    return nodes.items;
-}
+
+    /// The path of a node, which starts with the snapshot's name. It is valid
+    /// until the next call.
+    fn pathOf(tree: *Tree, index: usize) error{OutOfMemory}![:0]u8 {
+        const parents = tree.nodes.items(.parent);
+        var len = tree.nameOf(index).len;
+        var i = index;
+        while (i != 0) {
+            i = parents[i];
+            len += tree.nameOf(i).len + 1;
+        }
+        try tree.path.resize(tree.gpa, len + 1);
+        const path = tree.path.items;
+        path[len] = 0;
+        var end = len;
+        i = index;
+        while (true) : (i = parents[i]) {
+            const name = tree.nameOf(i);
+            @memcpy(path[end - name.len .. end], name);
+            if (i == 0) return path[0..len :0];
+            end -= name.len + 1;
+            path[end] = '/';
+        }
+    }
+
+    /// Where a node is in the snapshot.
+    pub fn pathIn(tree: *Tree, arena: Allocator, index: usize) error{OutOfMemory}![]const u8 {
+        return arena.dupe(u8, (try tree.pathOf(index))[tree.nameOf(0).len + 1 ..]);
+    }
+
+    pub const Largest = struct {
+        indexes: [max_entries]u32 = undefined,
+        len: usize = 0,
+
+        pub fn slice(found: *const Largest) []const u32 {
+            return found.indexes[0..found.len];
+        }
+    };
+
+    /// Picks the entries that best show where the space is, once it is added up.
+    /// It starts with what is in the snapshot, and replaces a directory with what
+    /// is in it as long as a few large things account for most of it. So a cache
+    /// with thousands of small files is one entry, while the directories that it
+    /// is in are not. The largest is first, and none is in another.
+    pub fn largest(tree: *const Tree) Largest {
+        var picked: Largest = .{};
+        _ = tree.addLarge(&picked, 0, true);
+        const sizes = tree.nodes.items(.size);
+        var i: usize = 0;
+        while (i < picked.len) {
+            const index = picked.indexes[i];
+            var next = picked;
+            next.len -= 1;
+            std.mem.copyForwards(u32, next.indexes[i..next.len], picked.indexes[i + 1 .. picked.len]);
+            const node = tree.nodes.get(index);
+            const added = if (node.directory and node.depth < max_depth) tree.addLarge(&next, index, false) else null;
+            if (added == null or added.? < sizes[index] / 5 * 4 or added.? == 0) {
+                i += 1;
+                continue;
+            }
+            picked = next;
+            i = 0;
+        }
+        return picked;
+    }
+
+    /// Adds what is directly in a directory, except what has under 2% of the
+    /// snapshot's size, and returns their size. If there are too many, it keeps
+    /// the largest, or returns null.
+    fn addLarge(tree: *const Tree, picked: *Largest, directory: u32, keep_largest: bool) ?u64 {
+        const parents = tree.nodes.items(.parent);
+        const sizes = tree.nodes.items(.size);
+        const least = @max(1, sizes[0] / 50);
+        var added: u64 = 0;
+        var index = tree.nodes.items(.first)[directory];
+        if (index == 0) return 0;
+        while (index < tree.nodes.len and parents[index] == directory) : (index += 1) {
+            if (sizes[index] < least) continue;
+            added += sizes[index];
+            // Where it belongs among them.
+            var at = picked.len;
+            while (at > 0 and tree.before(index, picked.indexes[at - 1])) at -= 1;
+            if (picked.len == max_entries) {
+                if (!keep_largest) return null;
+                if (at == max_entries) continue;
+                picked.len -= 1;
+            }
+            std.mem.copyBackwards(u32, picked.indexes[at + 1 .. picked.len + 1], picked.indexes[at..picked.len]);
+            picked.indexes[at] = index;
+            picked.len += 1;
+        }
+        return added;
+    }
+
+    fn before(tree: *const Tree, a: usize, b: usize) bool {
+        const sizes = tree.nodes.items(.size);
+        if (sizes[a] != sizes[b]) return sizes[a] > sizes[b];
+        return std.mem.lessThan(u8, tree.nameOf(a), tree.nameOf(b));
+    }
+};
 
 /// The project's directory at the same path, opened once there is a file to look
 /// for in it.
@@ -128,64 +283,3 @@ pub const Original = struct {
         return false;
     }
 };
-
-/// The path of a node, which starts with the snapshot's name.
-fn pathOf(gpa: Allocator, nodes: []const Node, index: usize) error{OutOfMemory}![:0]u8 {
-    var names: std.ArrayList([]const u8) = .empty;
-    defer names.deinit(gpa);
-    var i = index;
-    while (i != 0) : (i = nodes[i].parent) try names.append(gpa, nodes[i].name);
-    try names.append(gpa, nodes[0].name);
-    std.mem.reverse([]const u8, names.items);
-    return std.mem.joinZ(gpa, "/", names.items);
-}
-
-/// Picks the entries that best show where the space is. It starts with what is
-/// in the snapshot, and replaces a directory with what is in it as long as a few
-/// large things account for most of it. So a cache with thousands of small files
-/// is one entry, while the directories that it is in are not. Returns up to 10 of
-/// their indexes, with the largest first. None is in another.
-pub fn largest(gpa: Allocator, nodes: []const Node) error{OutOfMemory}![]const usize {
-    var picked = try largeIn(gpa, nodes, 0);
-    std.mem.sortUnstable(usize, picked.items, nodes, before);
-    picked.shrinkRetainingCapacity(@min(picked.items.len, max_entries));
-    var i: usize = 0;
-    while (i < picked.items.len) {
-        const node = nodes[picked.items[i]];
-        const inside = try largeIn(gpa, nodes, picked.items[i]);
-        var size: u64 = 0;
-        for (inside.items) |index| size += nodes[index].sizes.size;
-        if (inside.items.len == 0 or node.depth == max_depth or size < node.sizes.size / 5 * 4 or
-            picked.items.len - 1 + inside.items.len > max_entries)
-        {
-            i += 1;
-            continue;
-        }
-        _ = picked.swapRemove(i);
-        try picked.appendSlice(gpa, inside.items);
-        std.mem.sortUnstable(usize, picked.items, nodes, before);
-        i = 0;
-    }
-
-    return picked.items;
-}
-
-/// Where a node is in the snapshot.
-pub fn pathIn(arena: Allocator, nodes: []const Node, index: usize) error{OutOfMemory}![]const u8 {
-    return (try pathOf(arena, nodes, index))[nodes[0].name.len + 1 ..];
-}
-
-/// What is directly in a directory, except what has under 2% of the
-/// snapshot's size.
-fn largeIn(gpa: Allocator, nodes: []const Node, parent: usize) error{OutOfMemory}!std.ArrayList(usize) {
-    var found: std.ArrayList(usize) = .empty;
-    for (nodes[1..], 1..) |node, index| {
-        if (node.parent == parent and node.sizes.size >= @max(1, nodes[0].sizes.size / 50)) try found.append(gpa, index);
-    }
-    return found;
-}
-
-fn before(nodes: []const Node, a: usize, b: usize) bool {
-    if (nodes[a].sizes.size != nodes[b].sizes.size) return nodes[a].sizes.size > nodes[b].sizes.size;
-    return std.mem.lessThan(u8, nodes[a].name, nodes[b].name);
-}

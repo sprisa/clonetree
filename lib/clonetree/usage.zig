@@ -7,7 +7,8 @@ const snapshots = @import("snapshots.zig");
 const Diagnostics = @import("clonetree.zig").Diagnostics;
 const FailedPath = @import("FailedPath.zig");
 const os = sys.os;
-const tree = @import("tree.zig");
+const trees = @import("tree.zig");
+const Tree = trees.Tree;
 const Allocator = std.mem.Allocator;
 const Error = sys.Error;
 
@@ -52,33 +53,34 @@ pub fn usage(arena: Allocator, io: std.Io, dir: []const u8, id: []const u8, diag
     const name = snapshots.nameFor(id, &name_buf) catch |err| return failed.fail(err, &.{id});
     const found = try snapshots.find(path, name, &failed);
     defer os.close(found.parent);
-    const project = tree.openProject(path, found.nested);
+    const project = trees.openProject(path, found.nested);
     defer if (project) |fd| os.close(fd);
 
-    var temporary: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
-    defer temporary.deinit();
-    const parent = try std.fs.path.join(temporary.allocator(), &.{ dir, if (found.nested) snapshots.project_dir else "" });
+    const parent = try std.fs.path.join(arena, &.{ dir, if (found.nested) snapshots.project_dir else "" });
     // Where the filesystem does not say, files can seem to use nothing.
     if (os.privateSize(found.parent, name) == null) return failed.fail(error.OperationUnsupported, &.{ parent, name });
-    const nodes = try tree.walk(temporary.allocator(), io, found.parent, parent, name, project, &Visitor{}, &failed);
-    const picked = try tree.largest(temporary.allocator(), nodes);
+    const tree: *Tree = try .create(std.heap.page_allocator);
+    defer tree.destroy();
+    try tree.walk(io, found.parent, parent, name, project, &Visitor{}, &failed);
+    tree.addUp();
+    const picked = tree.largest();
     const entries = try arena.alloc(UsageEntry, picked.len);
-    for (entries, picked) |*entry, index| {
-        const node = nodes[index];
+    for (entries, picked.slice()) |*entry, index| {
+        const node = tree.nodes.get(index);
         entry.* = .{
-            .path = try tree.pathIn(arena, nodes, index),
+            .path = try tree.pathIn(arena, index),
             .directory = node.directory,
-            .private_size = node.sizes.size,
-            .missing_size = if (project != null) node.sizes.missing else null,
+            .private_size = node.size,
+            .missing_size = if (project != null) node.missing else null,
         };
     }
-    return .{ .private_size = nodes[0].sizes.size, .entries = entries };
+    return .{ .private_size = tree.nodes.items(.size)[0], .entries = entries };
 }
 
 const Visitor = struct {
     pub const want: os.Files.Want = .private_sizes;
 
-    pub fn visit(_: *const Visitor, _: os.fd_t, file: os.Files.File, original: *tree.Original) Error!tree.Sizes {
+    pub fn visit(_: *const Visitor, _: os.fd_t, file: os.Files.File, original: *trees.Original) Error!trees.Sizes {
         const private = file.private orelse return error.OperationUnsupported;
         return .{ .size = private, .missing = if (private > 0 and original.lacks(file.name)) private else 0 };
     }

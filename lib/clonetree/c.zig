@@ -139,9 +139,9 @@ pub const CompactedSnapshot = extern struct {
     entries_len: usize,
 };
 
-/// Compacts the snapshots in dir, as clonetree.compact does, on the thread that
-/// called it, and then calls each with every one that it did something in. If
-/// dry_run is true, it changes nothing.
+/// Compacts the snapshots in dir, as clonetree.compact does, on threads of its
+/// own, and then calls each with every one that it did something in. If dry_run
+/// is true, it changes nothing.
 pub export fn clonetree_compact(
     dir: [*:0]const u8,
     dry_run: bool,
@@ -153,8 +153,9 @@ pub export fn clonetree_compact(
     defer arena.deinit();
     var d: clonetree.Diagnostics = .{};
     defer diagnostics.set(d);
-    const io = Io.Threaded.global_single_threaded.io();
-    const compacted = clonetree.compact(arena.allocator(), io, std.mem.span(dir), .{ .dry_run = dry_run }, &d) catch |err| return code(err);
+    var threaded: Io.Threaded = .init(allocator, .{});
+    defer threaded.deinit();
+    const compacted = clonetree.compact(arena.allocator(), threaded.io(), std.mem.span(dir), .{ .dry_run = dry_run }, &d) catch |err| return code(err);
     for (compacted) |snapshot| {
         var entries: [10]CompactedEntry = undefined; // It never has more.
         for (snapshot.entries, entries[0..snapshot.entries.len]) |entry, *e|
