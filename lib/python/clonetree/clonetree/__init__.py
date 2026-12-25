@@ -36,6 +36,8 @@ from typing import Literal
 
 __all__ = [
     "Cancel",
+    "CompactedEntry",
+    "CompactedSnapshot",
     "Created",
     "Error",
     "ErrorCode",
@@ -46,6 +48,7 @@ __all__ = [
     "SnapshotUsage",
     "State",
     "UsageEntry",
+    "compact",
     "delete",
     "info",
     "list",
@@ -253,6 +256,32 @@ class SnapshotUsage:
     first. None is in another, so what they do not add up to is elsewhere."""
 
 
+@dataclass(frozen=True)
+class CompactedEntry:
+    """A file or directory in a snapshot."""
+
+    path: str
+    """Its path in the snapshot."""
+    directory: bool
+    """If so, its size includes everything in it."""
+    size: int
+
+
+@dataclass(frozen=True)
+class CompactedSnapshot:
+    """What compact did in a snapshot, or would do. Sizes are in bytes."""
+
+    id: str
+    files: int
+    """How many files share the project's data that did not."""
+    size: int
+    """About how much space that frees. What several snapshots share is only in
+    the first one's, as they free it together."""
+    entries: builtins.list[CompactedEntry]
+    """The files and directories that free most of it, up to 10, with the largest
+    first. None is in another, so what they do not add up to is elsewhere."""
+
+
 class Cancel:
     """Cancels new, info or delete while they run, from any thread. If it was
     canceled before one starts, that one raises Error with code "Canceled" at
@@ -335,7 +364,22 @@ class _UsageEntry(ctypes.Structure):
     ]
 
 
+class _CompactedEntry(ctypes.Structure):
+    _fields_ = [("path", _String), ("directory", ctypes.c_bool), ("size", ctypes.c_uint64)]
+
+
+class _CompactedSnapshot(ctypes.Structure):
+    _fields_ = [
+        ("id", _String),
+        ("files", ctypes.c_uint64),
+        ("size", ctypes.c_uint64),
+        ("entries", ctypes.POINTER(_CompactedEntry)),
+        ("entries_len", ctypes.c_size_t),
+    ]
+
+
 _EachFn = ctypes.CFUNCTYPE(None, ctypes.POINTER(_Snapshot), ctypes.c_void_p)
+_CompactFn = ctypes.CFUNCTYPE(None, ctypes.POINTER(_CompactedSnapshot), ctypes.c_void_p)
 _UsageFn = ctypes.CFUNCTYPE(None, ctypes.POINTER(_UsageEntry), ctypes.c_void_p)
 _NewFn = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.POINTER(_NewProgress), ctypes.c_void_p)
 _InfoFn = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.POINTER(_Measured), ctypes.c_size_t, ctypes.c_bool, ctypes.c_void_p)
@@ -370,6 +414,7 @@ def _load() -> ctypes.CDLL | None:
                 [c_char_p, c_char_p, _UsageFn, c_void_p, ctypes.POINTER(ctypes.c_uint64), _DiagnosticsP],
                 c_int,
             ),
+            "clonetree_compact": ([c_char_p, ctypes.c_bool, _CompactFn, c_void_p, _DiagnosticsP], c_int),
             "clonetree_new": (
                 [c_char_p, c_char_p, c_char_p, _NewFn, c_void_p, _CancelP, ctypes.POINTER(_Created), _DiagnosticsP],
                 c_int,
@@ -519,6 +564,37 @@ def usage(dir: PathLike, id: str) -> SnapshotUsage:
     )
     _check(code, d, each)
     return SnapshotUsage(private_size.value, entries)
+
+
+def compact(dir: PathLike, *, dry_run: bool = False) -> builtins.list[CompactedSnapshot]:
+    """Makes files in the snapshots in dir, or in its clonetree directory, share
+    the project's data again, where they have come to be the same as the
+    project's but use space of their own. Returns the snapshots that it did
+    something in. With dry_run, it changes nothing, and returns what it would do.
+
+    It compares all of each file's contents first, and leaves alone files under
+    64 KiB and those that it cannot share without losing something, such as
+    extended attributes. It raises Error with code "OperationUnsupported" if the
+    snapshots are not in a project's clonetree directory.
+
+    On macOS, it replaces files. So a program that has one open keeps the old
+    one, and what it writes there is lost. If it fails, every file is as it was
+    or shares the project's data, and calling it again does the rest. It does not
+    notice Ctrl-C until it is done.
+    """
+    lib = _require()
+    snapshots: builtins.list[CompactedSnapshot] = []
+
+    def add(snapshot: ctypes._Pointer[_CompactedSnapshot], _: object) -> None:
+        s = snapshot.contents
+        entries = [CompactedEntry(e.path.str(), e.directory, e.size) for e in s.entries[: s.entries_len]]
+        snapshots.append(CompactedSnapshot(s.id.str(), s.files, s.size, entries))
+
+    each = _Callback(add)
+    d = _Diagnostics()
+    code = lib.clonetree_compact(_path(dir), dry_run, _CompactFn(each), None, ctypes.byref(d))
+    _check(code, d, each)
+    return snapshots
 
 
 def delete(

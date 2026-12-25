@@ -40,6 +40,25 @@ export function info(dir: string, options?: InfoOptions): Promise<SnapshotInfo[]
 export function usage(dir: string, id: string): Promise<SnapshotUsage>
 
 /**
+ * Makes files in the snapshots in `dir`, or in its clonetree directory, share
+ * the project's data again, where they have come to be the same as the
+ * project's but use space of their own. Returns the snapshots that it did
+ * something in.
+ *
+ * It compares all of each file's contents first, and leaves alone files under
+ * 64 KiB and those that it cannot share without losing something, such as
+ * extended attributes. It rejects with `'OperationUnsupported'` if the snapshots
+ * are not in a project's clonetree directory.
+ *
+ * On macOS, it replaces files. So a program that has one open keeps the old one,
+ * and what it writes there is lost. If it fails, every file is as it was or
+ * shares the project's data, and calling it again does the rest.
+ *
+ * @throws {ClonetreeError} If it fails, the promise rejects with one.
+ */
+export function compact(dir: string, options?: CompactOptions): Promise<CompactedSnapshot[]>
+
+/**
  * Deletes the snapshot with this ID, and any changes in it. It can be in `dir`
  * or in its clonetree directory.
  *
@@ -184,6 +203,38 @@ export interface UsageEntry {
    * directory.
    */
   missingSize: number | null
+}
+
+/** Options for {@link compact}. */
+export interface CompactOptions {
+  /** Changes nothing, and returns what it would do. */
+  dryRun?: boolean
+}
+
+/** What {@link compact} did in a snapshot, or would do. Sizes are in bytes. */
+export interface CompactedSnapshot {
+  id: string
+  /** How many files share the project's data that did not. */
+  files: number
+  /**
+   * About how much space that frees. What several snapshots share is only in the
+   * first one's, as they free it together.
+   */
+  size: number
+  /**
+   * The files and directories that free most of it, up to 10, with the largest
+   * first. None is in another, so what they do not add up to is elsewhere.
+   */
+  entries: CompactedEntry[]
+}
+
+/** A file or directory in a snapshot. */
+export interface CompactedEntry {
+  /** Its path in the snapshot. */
+  path: string
+  /** If so, its size includes everything in it. */
+  directory: boolean
+  size: number
 }
 
 /** How far measuring a snapshot is. */
