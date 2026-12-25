@@ -16,38 +16,38 @@ var data string
 // Image is the Zig library for this platform.
 var Image = &zig.Image{
 	Data:       data,
-	RelocsAt:   127397,
-	ImportsAt:  127648,
-	SymbolsAt:  127649,
-	MemSize:    153760,
-	AuxvOffset: 153288,
+	RelocsAt:   124277,
+	ImportsAt:  124528,
+	SymbolsAt:  124529,
+	MemSize:    150752,
+	AuxvOffset: 150280,
 	Segments: []zig.Segment{
 		{Start: 0, End: 6336, Data: 0, Size: 0, Writable: false, Executable: false},
-		{Start: 6336, End: 11872, Data: 0, Size: 5201, Writable: false, Executable: false},
-		{Start: 11872, End: 23132, Data: 5201, Size: 113, Writable: false, Executable: false},
-		{Start: 27232, End: 145423, Data: 5314, Size: 118191, Writable: false, Executable: true},
-		{Start: 149520, End: 152352, Data: 123505, Size: 2514, Writable: true, Executable: false},
-		{Start: 152352, End: 153760, Data: 126019, Size: 1378, Writable: true, Executable: false},
+		{Start: 6336, End: 11952, Data: 0, Size: 5281, Writable: false, Executable: false},
+		{Start: 11952, End: 23316, Data: 5281, Size: 113, Writable: false, Executable: false},
+		{Start: 27424, End: 142415, Data: 5394, Size: 114991, Writable: false, Executable: true},
+		{Start: 146512, End: 149344, Data: 120385, Size: 2514, Writable: true, Executable: false},
+		{Start: 149344, End: 150752, Data: 122899, Size: 1378, Writable: true, Executable: false},
 	},
 }
 
 // Offsets of the exported functions in the image.
 const (
-	Fn__creatorClone     = 27360
-	Fn__creatorCreate    = 98736
-	Fn__creatorDestroy   = 81728
-	Fn__creatorProgress  = 82224
-	Fn__measurerCreate   = 81648
-	Fn__measurerDestroy  = 67200
-	Fn__measurerFound    = 68304
-	Fn__measurerMeasure  = 69584
-	Fn__measurerMeasured = 67216
-	Fn__removerCreate    = 66960
-	Fn__removerDelete    = 27296
-	Fn__removerDestroy   = 49520
-	Fn__removerProgress  = 49744
-	Fn_compact           = 98816
-	Fn_list              = 27424
-	Fn_usage             = 27232
-	Fn_zigo_free_memory  = 27840
+	Fn__creatorClone     = 27552
+	Fn__creatorCreate    = 99616
+	Fn__creatorDestroy   = 82400
+	Fn__creatorProgress  = 82896
+	Fn__measurerCreate   = 82320
+	Fn__measurerDestroy  = 67232
+	Fn__measurerFound    = 68176
+	Fn__measurerMeasure  = 69456
+	Fn__measurerMeasured = 67248
+	Fn__removerCreate    = 66992
+	Fn__removerDelete    = 27488
+	Fn__removerDestroy   = 49424
+	Fn__removerProgress  = 49648
+	Fn_compact           = 99696
+	Fn_list              = 27616
+	Fn_usage             = 27424
+	Fn_zigo_free_memory  = 28032
 )

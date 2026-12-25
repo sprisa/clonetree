@@ -243,6 +243,49 @@ fn testRandom() !void {
     }
 }
 
+test "compact more snapshots than it scans at once" {
+    try sandbox.inSandbox(testMany);
+}
+
+fn testMany() !void {
+    try mkdir("p");
+    try mkdir("p/clonetree");
+    try write("p/a", 2 * mib, 1);
+    try write("p/b", mib, 2);
+    // All share one copy of a, and each has its own of b.
+    try write("copy", 2 * mib, 1);
+    c.sync();
+    var buf: [128]u8 = undefined;
+    for (0..12) |i| {
+        try mkdir(try format(&buf, "p/clonetree/{c}.clonetree", .{'a' + @as(u8, @intCast(i))}));
+        try clonefile.clone("copy", try format(&buf, "p/clonetree/{c}.clonetree/a", .{'a' + @as(u8, @intCast(i))}));
+        try write(try format(&buf, "p/clonetree/{c}.clonetree/b", .{'a' + @as(u8, @intCast(i))}), mib, 2);
+    }
+    c.sync();
+    var want: std.ArrayList(u8) = .empty;
+    defer want.deinit(testing.allocator);
+    try want.appendSlice(testing.allocator, "a 2 3: a 2 b 1\n");
+    for (1..12) |i| try want.print(testing.allocator, "{c} 2 1: b 1\n", .{'a' + @as(u8, @intCast(i))});
+    // Whichever is scanned first.
+    for (0..10) |_| try expectCompact("p", true, want.items);
+
+    if (c.geteuid() != 0) { // Root can read anything.
+        try mkdir("p/clonetree/g.clonetree/secret");
+        try must(c.chmod("p/clonetree/g.clonetree/secret", 0));
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        var d: clonetree.Diagnostics = .{};
+        try testing.expectError(error.AccessDenied, clonetree.compact(arena.allocator(), testing.io, "p", .{ .dry_run = true }, &d));
+        try testing.expectEqualStrings("p/clonetree/g.clonetree/secret", d.path);
+        try must(c.rmdir("p/clonetree/g.clonetree/secret"));
+    }
+    const before = try hashOf("p");
+    try expectCompact("p", false, want.items);
+    try expectCompact("p", true, "");
+    try testing.expectEqual(before, try hashOf("p"));
+    try expectNothingLeft();
+}
+
 test "compact while the project changes" {
     try sandbox.inSandbox(testChanging);
 }
