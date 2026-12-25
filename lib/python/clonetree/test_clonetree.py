@@ -122,6 +122,28 @@ class Test(unittest.TestCase):
             clonetree.usage(p(), "missing")
         self.assertEqual(caught.exception.code, "FileNotFound")
 
+    def test_compacts(self):
+        p = self.project()
+        self.require_cloning(p)
+        clonetree.new(p(), "x")
+        copy = p("clonetree/x.clonetree/same")
+        for name in (p("same"), copy):
+            with open(name, "w") as f:
+                f.write("s" * (1 << 20))
+                f.flush()
+                os.fsync(f.fileno())
+        want = [clonetree.CompactedSnapshot("x", 1, 1 << 20, [clonetree.CompactedEntry("same", False, 1 << 20)])]
+        self.assertEqual(clonetree.compact(p(), dry_run=True), want)
+        self.assertEqual(clonetree.compact(p()), want)
+        self.assertEqual(clonetree.compact(p()), [])
+        with open(copy) as f:
+            self.assertEqual(f.read(), "s" * (1 << 20))
+
+        os.makedirs(p("other/x.clonetree"))
+        with self.assertRaises(clonetree.Error) as caught:
+            clonetree.compact(p("other"))
+        self.assertEqual(caught.exception.code, "OperationUnsupported")
+
     def test_creates_in_another_directory(self):
         p = self.project()
         self.require_cloning(p)

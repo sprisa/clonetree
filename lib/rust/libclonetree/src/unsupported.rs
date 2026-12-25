@@ -22,6 +22,10 @@ pub fn usage(_: &Path, _: &str) -> Result<SnapshotUsage, Error> {
     unsupported()
 }
 
+pub fn compact(_: &Path, _: bool) -> Result<Vec<CompactedSnapshot>, Error> {
+    unsupported()
+}
+
 pub fn delete(_: &Path, _: &str, _: DeleteOptions) -> Result<(), Error> {
     unsupported()
 }

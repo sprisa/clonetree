@@ -125,6 +125,51 @@ pub export fn clonetree_usage(
     return 0;
 }
 
+pub const CompactedEntry = extern struct {
+    path: String,
+    directory: bool,
+    size: u64,
+};
+
+pub const CompactedSnapshot = extern struct {
+    id: String,
+    files: u64,
+    size: u64,
+    entries: [*]const CompactedEntry,
+    entries_len: usize,
+};
+
+/// Compacts the snapshots in dir, as clonetree.compact does, on the thread that
+/// called it, and then calls each with every one that it did something in. If
+/// dry_run is true, it changes nothing.
+pub export fn clonetree_compact(
+    dir: [*:0]const u8,
+    dry_run: bool,
+    each: *const fn (*const CompactedSnapshot, ?*anyopaque) callconv(.c) void,
+    context: ?*anyopaque,
+    diagnostics: *Diagnostics,
+) c_int {
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    var d: clonetree.Diagnostics = .{};
+    defer diagnostics.set(d);
+    const io = Io.Threaded.global_single_threaded.io();
+    const compacted = clonetree.compact(arena.allocator(), io, std.mem.span(dir), .{ .dry_run = dry_run }, &d) catch |err| return code(err);
+    for (compacted) |snapshot| {
+        var entries: [10]CompactedEntry = undefined; // It never has more.
+        for (snapshot.entries, entries[0..snapshot.entries.len]) |entry, *e|
+            e.* = .{ .path = .of(entry.path), .directory = entry.directory, .size = entry.size };
+        each(&.{
+            .id = .of(snapshot.id),
+            .files = snapshot.files,
+            .size = snapshot.size,
+            .entries = &entries,
+            .entries_len = snapshot.entries.len,
+        }, context);
+    }
+    return 0;
+}
+
 pub const NewProgress = extern struct {
     /// Waiting, counting, cloning, checking or removing, from 0.
     phase: u8,
