@@ -18,6 +18,8 @@ pub const max_path = c.PATH_MAX;
 
 /// O_NOFOLLOW_ANY, which std.c does not have.
 const nofollow_any = 0x20000000;
+/// AT_SYMLINK_NOFOLLOW_ANY, which it does not have either.
+const symlink_nofollow_any = 0x0800;
 
 fn open(parent: fd_t, path: Path, flags: c.O) SystemError!fd_t {
     while (true) {
@@ -49,6 +51,12 @@ pub fn unlink(dir: fd_t, name: Path) SystemError!void {
 
 pub fn rmdir(dir: fd_t, name: Path) SystemError!void {
     return check(c.unlinkat(dir, name, c.AT.REMOVEDIR));
+}
+
+/// Removes a directory below parent, following no symlinks. This is faster than
+/// opening the one that it is in.
+pub fn rmdirBeneath(parent: fd_t, path: Path) SystemError!void {
+    return check(c.unlinkat(parent, path, c.AT.REMOVEDIR | symlink_nofollow_any));
 }
 
 pub fn rename(from: fd_t, name: Path, to: fd_t, new_name: Path) SystemError!void {
@@ -93,7 +101,6 @@ pub const Attributes = struct {
     /// The same for a directory below parent, following no symlinks. This is
     /// faster than opening it.
     pub fn ofBeneath(parent: fd_t, path: Path) SystemError!Attributes {
-        const symlink_nofollow_any = 0x0800; // Which std.c does not have.
         var stat: c.Stat = undefined;
         try check(c.fstatat(parent, path, &stat, symlink_nofollow_any));
         return if (c.S.ISDIR(stat.mode)) .from(stat) else error.NotDir;

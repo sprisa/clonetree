@@ -16,37 +16,37 @@ var data string
 // Image is the Zig library for this platform.
 var Image = &zig.Image{
 	Data:       data,
-	RelocsAt:   124277,
-	ImportsAt:  124528,
-	SymbolsAt:  124529,
-	MemSize:    150752,
-	AuxvOffset: 150280,
+	RelocsAt:   124293,
+	ImportsAt:  124544,
+	SymbolsAt:  124545,
+	MemSize:    150768,
+	AuxvOffset: 150296,
 	Segments: []zig.Segment{
 		{Start: 0, End: 6336, Data: 0, Size: 0, Writable: false, Executable: false},
 		{Start: 6336, End: 11952, Data: 0, Size: 5281, Writable: false, Executable: false},
 		{Start: 11952, End: 23316, Data: 5281, Size: 113, Writable: false, Executable: false},
-		{Start: 27424, End: 142415, Data: 5394, Size: 114991, Writable: false, Executable: true},
-		{Start: 146512, End: 149344, Data: 120385, Size: 2514, Writable: true, Executable: false},
-		{Start: 149344, End: 150752, Data: 122899, Size: 1378, Writable: true, Executable: false},
+		{Start: 27424, End: 142431, Data: 5394, Size: 115007, Writable: false, Executable: true},
+		{Start: 146528, End: 149360, Data: 120401, Size: 2514, Writable: true, Executable: false},
+		{Start: 149360, End: 150768, Data: 122915, Size: 1378, Writable: true, Executable: false},
 	},
 }
 
 // Offsets of the exported functions in the image.
 const (
 	Fn__creatorClone     = 27552
-	Fn__creatorCreate    = 99616
-	Fn__creatorDestroy   = 82400
-	Fn__creatorProgress  = 82896
-	Fn__measurerCreate   = 82320
-	Fn__measurerDestroy  = 67232
-	Fn__measurerFound    = 68176
-	Fn__measurerMeasure  = 69456
-	Fn__measurerMeasured = 67248
-	Fn__removerCreate    = 66992
+	Fn__creatorCreate    = 99632
+	Fn__creatorDestroy   = 82416
+	Fn__creatorProgress  = 82912
+	Fn__measurerCreate   = 82336
+	Fn__measurerDestroy  = 67248
+	Fn__measurerFound    = 68192
+	Fn__measurerMeasure  = 69472
+	Fn__measurerMeasured = 67264
+	Fn__removerCreate    = 67008
 	Fn__removerDelete    = 27488
 	Fn__removerDestroy   = 49424
 	Fn__removerProgress  = 49648
-	Fn_compact           = 99696
+	Fn_compact           = 99712
 	Fn_list              = 27616
 	Fn_usage             = 27424
 	Fn_zigo_free_memory  = 28032
