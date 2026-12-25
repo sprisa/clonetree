@@ -33,6 +33,7 @@ clonetree::delete(".", "feature", DeleteOptions::default())?;
 | `list` | Returns the snapshots. It doesn't read them, so it's instant. | `clonetree ls` |
 | `info` | Measures each snapshot: the size of its files, and the disk space that only it uses. | `clonetree info` |
 | `usage` | Finds which files and directories in a snapshot use most of its disk space. | `clonetree usage` |
+| `compact` | Frees space in snapshots, by sharing files that have come to be the same as the project's. | `clonetree compact` |
 | `delete` | Removes a snapshot. If it stops partway, deleting it again removes the rest. | `clonetree delete` |
 
 None of them follow symlinks out of a project or a snapshot.

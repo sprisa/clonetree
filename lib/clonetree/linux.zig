@@ -327,3 +327,105 @@ pub const Files = struct {
         return null;
     }
 };
+
+// The rest is for compacting.
+
+/// Opens a file to read, which is not a symlink.
+pub fn openFile(dir: fd_t, name: Path) SystemError!fd_t {
+    return shared.open(dir, name, .{ .NOFOLLOW = true, .NONBLOCK = true, .CLOEXEC = true }, 0);
+}
+
+/// Fills buf from offset, or up to the end of the file.
+pub fn readAll(fd: fd_t, buf: []u8, offset: u64) SystemError![]u8 {
+    var len: usize = 0;
+    while (len < buf.len) {
+        const n = linux.pread(fd, buf[len..].ptr, buf.len - len, @intCast(offset + len));
+        switch (linux.errno(n)) {
+            .SUCCESS => {},
+            .INTR => continue,
+            else => |e| return clonefile.systemError(e),
+        }
+        if (n == 0) break;
+        len += n;
+    }
+    return buf[0..len];
+}
+
+pub const Status = struct {
+    device: u64,
+    size: u64,
+    /// The space that it takes, including what it shares.
+    allocated: u64,
+
+    pub fn of(fd: fd_t) SystemError!Status {
+        var stat: linux.Statx = undefined;
+        try check(linux.statx(fd, "", linux.AT.EMPTY_PATH, .{ .SIZE = true, .BLOCKS = true }, &stat));
+        return .{
+            .device = @as(u64, stat.dev_major) << 32 | stat.dev_minor,
+            .size = stat.size,
+            .allocated = stat.blocks * 512,
+        };
+    }
+};
+
+/// Where the start of a file's data is on disk. Null if it is not known, or
+/// there is none there.
+pub fn firstBlock(fd: fd_t) ?u64 {
+    var map: ExtentMap = undefined;
+    map.header = .{ .start = 0, .length = 1 };
+    while (true) switch (linux.errno(linux.ioctl(fd, ExtentMap.get, @intFromPtr(&map)))) {
+        .SUCCESS => break,
+        .INTR => {},
+        else => return null,
+    };
+    if (map.header.mapped == 0) return null;
+    const extent = map.extents[0];
+    const unknown = 0x0002 | 0x0004; // Its place is not known, or not chosen yet.
+    const elsewhere = ExtentMap.Extent.inline_data | ExtentMap.Extent.tail;
+    if (extent.logical != 0 or extent.flags & (unknown | elsewhere) != 0) return null;
+    return extent.physical;
+}
+
+/// The data of two files can be made shared, without replacing either.
+pub const shares_in_place = true;
+
+pub fn isPlain(_: fd_t) bool {
+    return true;
+}
+
+/// Makes a file share another's data, if both have the same, which Linux checks.
+/// Returns whether all of it was the same.
+pub fn share(src: fd_t, dst: fd_t, size: u64) bool {
+    // struct file_dedupe_range, with one destination.
+    const Range = extern struct {
+        src_offset: u64,
+        src_length: u64,
+        dest_count: u16 = 1,
+        reserved: [3]u16 = @splat(0),
+        dest_fd: i64,
+        dest_offset: u64,
+        deduped: u64 = 0,
+        status: i32 = 0,
+        dest_reserved: u32 = 0,
+    };
+    comptime std.debug.assert(@sizeOf(Range) == 56);
+    const dedupe = 0xc0189436; // FIDEDUPERANGE
+    const largest = 16 << 20; // That Btrfs does at once.
+    var offset: u64 = 0;
+    while (offset < size) {
+        var range: Range = .{
+            .src_offset = offset,
+            .src_length = @min(size - offset, largest),
+            .dest_fd = dst,
+            .dest_offset = offset,
+        };
+        switch (linux.errno(linux.ioctl(src, dedupe, @intFromPtr(&range)))) {
+            .SUCCESS => {},
+            .INTR => continue,
+            else => return false,
+        }
+        if (range.status != 0 or range.deduped == 0) return false;
+        offset += range.deduped;
+    }
+    return true;
+}

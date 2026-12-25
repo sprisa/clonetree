@@ -41,6 +41,15 @@ const exports = struct {
         return napi.Operation(Usage).start(env, .{ .dir = dir, .id = id }, null);
     }
 
+    /// compact(dir, dryRun)
+    pub fn compact(env: napi.Env, cb: napi.CallbackInfo) callconv(.c) napi.Value {
+        const argv = napi.args(2, env, cb);
+        var dry_run = true;
+        _ = napi.napi_get_value_bool(env, argv[1], &dry_run);
+        const dir = napi.path(env, argv[0]) orelse return null;
+        return napi.Operation(Compact).start(env, .{ .dir = dir, .dry_run = dry_run }, null);
+    }
+
     /// info(dir, sizeOnly, onProgress, cancel)
     pub fn info(env: napi.Env, cb: napi.CallbackInfo) callconv(.c) napi.Value {
         const argv = napi.args(4, env, cb);
@@ -324,6 +333,68 @@ const Usage = struct {
     pub fn deinit(job: *Usage, _: napi.Env) void {
         allocator.free(job.dir);
         allocator.free(job.id);
+        job.arena.deinit();
+    }
+};
+
+const Compact = struct {
+    dir: [:0]u8,
+    dry_run: bool,
+    arena: std.heap.ArenaAllocator = .init(allocator),
+    code: c_int = 0,
+    d: c.Diagnostics = std.mem.zeroes(c.Diagnostics),
+    /// What they point to is in arena.
+    snapshots: std.ArrayList(c.CompactedSnapshot) = .empty,
+    out_of_memory: bool = false,
+
+    pub const Progress = void;
+
+    pub fn run(job: *Compact, _: anytype) void {
+        job.code = c.clonetree_compact(job.dir.ptr, job.dry_run, each, job, &job.d);
+    }
+
+    fn each(s: *const c.CompactedSnapshot, context: ?*anyopaque) callconv(.c) void {
+        const job: *Compact = @ptrCast(@alignCast(context));
+        job.add(s.*) catch {
+            job.out_of_memory = true;
+        };
+    }
+
+    fn add(job: *Compact, s: c.CompactedSnapshot) error{OutOfMemory}!void {
+        const arena = job.arena.allocator();
+        var snapshot = s;
+        snapshot.id.ptr = (try arena.dupe(u8, bytes(s.id))).ptr;
+        const entries = try arena.dupe(c.CompactedEntry, s.entries[0..s.entries_len]);
+        for (entries) |*entry| entry.path.ptr = (try arena.dupe(u8, bytes(entry.path))).ptr;
+        snapshot.entries = entries.ptr;
+        try job.snapshots.append(arena, snapshot);
+    }
+
+    pub fn settle(job: *Compact, env: napi.Env) napi.Settled {
+        if (job.code != 0) return .{ .reject = failure(env, job.code, &job.d) };
+        if (job.out_of_memory) return .{ .reject = napi.errorValue(env, "OutOfMemory") };
+        return .{ .resolve = napi.array(env, job.snapshots.items, snapshotValue) };
+    }
+
+    fn snapshotValue(env: napi.Env, s: *const c.CompactedSnapshot) napi.Value {
+        return napi.object(env, .{
+            .id = napi.string(env, bytes(s.id)),
+            .files = napi.number(env, s.files),
+            .size = napi.number(env, s.size),
+            .entries = napi.array(env, s.entries[0..s.entries_len], entryValue),
+        });
+    }
+
+    fn entryValue(env: napi.Env, e: *const c.CompactedEntry) napi.Value {
+        return napi.object(env, .{
+            .path = napi.string(env, bytes(e.path)),
+            .directory = napi.boolean(env, e.directory),
+            .size = napi.number(env, e.size),
+        });
+    }
+
+    pub fn deinit(job: *Compact, _: napi.Env) void {
+        allocator.free(job.dir);
         job.arena.deinit();
     }
 };

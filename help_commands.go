@@ -140,6 +140,22 @@ var commandDocs = map[string]commandDoc{
 			}},
 		},
 	},
+	"compact": {
+		summary: "Make files in snapshots share the root's storage again, where both have come to have the same contents. It shows what that frees, and asks before it changes anything.",
+		examples: [][2]string{
+			{"clonetree compact", "Show what it would free, then ask"},
+			{"clonetree compact --dry-run --details", "Only show it, with paths"},
+		},
+		globals: []string{"dir", "no-progress"},
+		sections: []helpSection{{title: "Good to know", bullets: []string{
+			"Files get stored twice when the root and a snapshot get the same change, such as the same commit or packages.",
+			"It compares every byte first. Contents, permissions and modification times stay as they are.",
+			"On macOS, stop programs that write to the snapshots first: if one has a file open, what it writes there would be lost.",
+			"It covers every snapshot, as a file that several of them share is only freed once none has the old one.",
+			"Files under 64 KiB are left alone, and on macOS so are those with extended attributes, flags or other hard links.",
+			projectNote,
+		}}},
+	},
 	"delete": {
 		summary: "Remove a snapshot, including any changes made inside it.",
 		examples: [][2]string{

@@ -133,6 +133,16 @@ func command() *cli.Command {
 				Action:        showUsage,
 			},
 			{
+				Name:  "compact",
+				Usage: "Free space where files match the root again",
+				Flags: []cli.Flag{
+					&cli.BoolFlag{Name: "dry-run", Usage: "Only show what it would free"},
+					&cli.BoolFlag{Name: "details", Usage: "Show which files and directories"},
+					&cli.BoolFlag{Name: "yes", Aliases: []string{"y"}, Usage: "Compact without asking"},
+				},
+				Action: showCompact,
+			},
+			{
 				Name:          "delete",
 				Aliases:       []string{"remove"},
 				Usage:         "Remove a snapshot and its changes",

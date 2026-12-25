@@ -203,6 +203,37 @@ fn finds_what_uses_the_most() {
 }
 
 #[test]
+fn compacts() {
+    let project = Project::new();
+    if !project.clones() {
+        return;
+    }
+    new(&project.0, "x", NewOptions::default()).unwrap();
+    for name in ["same", "clonetree/x.clonetree/same"] {
+        project.write_synced(name, 1 << 20);
+    }
+    let want = [CompactedSnapshot {
+        id: "x".into(),
+        files: 1,
+        size: 1 << 20,
+        entries: vec![CompactedEntry {
+            path: "same".into(),
+            directory: false,
+            size: 1 << 20,
+        }],
+    }];
+    assert_eq!(compact(&project.0, true).unwrap(), want);
+    assert_eq!(compact(&project.0, false).unwrap(), want);
+    assert_eq!(compact(&project.0, false).unwrap(), []);
+    let copy = fs::read(project.path("clonetree/x.clonetree/same")).unwrap();
+    assert_eq!(copy, vec![b'x'; 1 << 20]);
+
+    project.write("other/x.clonetree/file", "x");
+    let err = compact(project.path("other"), true).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::OperationUnsupported);
+}
+
+#[test]
 fn creates_in_another_directory() {
     let project = Project::new();
     if !project.clones() {
