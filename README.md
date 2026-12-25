@@ -214,6 +214,31 @@ $ clonetree usage my-feature
 Space that a snapshot shares with another one is left out, even if the original no longer has
 those files. It counts for the last snapshot that has them, once you delete the others.
 
+### Free space in older snapshots
+
+When the original and a snapshot get the same change, such as the same commit or packages, the
+new files are stored twice. `clonetree compact` makes them share storage again:
+
+```
+$ clonetree compact
+WOULD FREE     FILES   ID
+   6.1 GiB     1,204   my-feature
+    shared     1,187   experiment
+
+About 6.1 GiB in total. Snapshots can share a file with each other, which counts for the first one
+
+Share these files with the root? [y]es, [N]o, [d]etails:
+```
+
+- Nothing changes until you answer yes. `d` lists the files and directories.
+- It compares every byte first, and keeps contents, permissions and modification times.
+- On macOS, stop programs that write to the snapshots first. It has to replace files there, so
+  a program that has one open would keep writing to the old copy, and lose that.
+- `--dry-run` never asks, and `--yes` compacts without asking. Without a terminal, it only shows
+  what it would free unless you give `--yes`.
+- Files under 64 KiB are left alone. On macOS, so are files with extended attributes, flags or
+  other hard links.
+
 `new` reports clone time and estimated additional disk usage.
 
 ### Control progress output

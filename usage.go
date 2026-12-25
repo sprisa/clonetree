@@ -25,10 +25,7 @@ func showUsage(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	id, started := cmd.Args().First(), time.Now()
-	view := startLive(ctx, cmd.Root().ErrWriter, cmd.Bool("no-progress"), func(now time.Time, _ int) liveFrame {
-		return liveFrame{content: spinnerFrame(started, now) + " " + styleBold.Render("Measuring ") +
-			styleMuted.Render(safeText(id)) + dot + styleMuted.Render(stopwatch(now.Sub(started)))}
-	})
+	view := startSpinner(ctx, cmd, "Measuring", id)
 	var d clonetree.Diagnostics
 	usage, err := clonetree.Usage(ctx, directory, id, &d)
 	view.stop()

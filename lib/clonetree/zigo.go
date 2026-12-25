@@ -70,6 +70,12 @@ const (
 	ErrUnsupportedFileType = Error("UnsupportedFileType")
 )
 
+// CompactOptions is the struct compact.Options.
+type CompactOptions struct {
+	// Changes nothing, and returns what it would do.
+	DryRun bool
+}
+
 // Diagnostics say more about a failure than its error.
 type Diagnostics struct {
 	// What it failed on, or an invalid ID.
@@ -77,6 +83,29 @@ type Diagnostics struct {
 	// Whether part of a snapshot remains, because it could not be removed, or
 	// deleting it stopped partway. Deleting it again removes the rest.
 	LeftBehind bool
+}
+
+// What compacting did in a snapshot, or would do.
+type CompactedSnapshot struct {
+	Id string
+	// How many files share the project's data that did not.
+	Files uint64
+	// About how much space that frees. What several snapshots share is only in
+	// the first one's, as they free it together.
+	Size uint64
+	// The files and directories that free most of it, up to 10, with the
+	// largest first. None is in another, so what they do not add up to is
+	// elsewhere.
+	Entries []CompactedEntry
+}
+
+// A file or directory in a snapshot.
+type CompactedEntry struct {
+	// Its path in the snapshot.
+	Path string
+	// If so, its size includes everything in it.
+	Directory bool
+	Size      uint64
 }
 
 // A Snapshot is where a snapshot is.
@@ -337,7 +366,7 @@ func measurerFound(m unsafe.Pointer) []Snapshot {
 	var zigoOut []Snapshot
 	zigoMemory := zig.NewMemory(zigoLib, __zigo__.Fn_zigo_free_memory)
 	defer zigoMemory.Free()
-	// Regular path: on linux/amd64, it calls zigo.values.write__func_19, which
+	// Regular path: on linux/amd64, it calls zigo.values.write__func_20, which
 	// is unbounded: it loops.
 	zigoCall := struct {
 		a0 uintptr
@@ -497,6 +526,48 @@ func removerProgress(r unsafe.Pointer) uint64 {
 	return uint64(zigoR)
 }
 
+// Compact compacts every snapshot in dir, or in its clonetree directory, and returns
+// those that it did something in. It compares all of each file's contents
+// before it shares them, and leaves alone those that it cannot share without
+// losing something, such as extended attributes.
+//
+// It fails with OperationUnsupported if the snapshots are not in a project's
+// clonetree directory, as it is not known what to compare them with.
+//
+// On macOS, it replaces files. So a program that has one open keeps the old
+// one, and what it writes there is lost. If this fails or is canceled, every
+// file is as it was or shares the project's data, and calling it again does the
+// rest.
+//
+// If it is canceled because ctx ends, it returns ctx.Err().
+func Compact[T ~string | ~[]byte](ctx context.Context, dir T, options CompactOptions, diagnostics *Diagnostics) ([]CompactedSnapshot, error) {
+	var zigoOut []CompactedSnapshot
+	if !zigoLib.Available() {
+		return zigoOut, zig.ErrUnsupported
+	}
+	if ctx.Err() != nil {
+		return zigoOut, ctx.Err()
+	}
+	zigoMemory := zig.NewMemory(zigoLib, __zigo__.Fn_zigo_free_memory)
+	defer zigoMemory.Free()
+	zigoNewDiagnostics := zig.CopyOf(diagnostics)
+	// Regular path: it has a std.Io, so it can wait.
+	zigoR := zigoLib.CallIO(ctx, __zigo__.Fn_compact, zig.Ptr(zig.TextData(dir)), uintptr(len(dir)), zig.Ptr(unsafe.Pointer(&options)), zig.Ptr(unsafe.Pointer(zigoNewDiagnostics)), zig.Ptr(unsafe.Pointer(&zigoOut)), zig.Ptr(zigoMemory.Pointer()))
+	zigoCopier := &zig.Copier{}
+	if diagnostics != nil {
+		zigoCopyDiagnostics(zigoCopier, zigoNewDiagnostics)
+		*diagnostics = *zigoNewDiagnostics
+	}
+	zig.CopySlice(&zigoOut)
+	for i := range zigoOut {
+		zigoCopyCompactedSnapshot(zigoCopier, &zigoOut[i])
+	}
+	runtime.KeepAlive(dir)
+	runtime.KeepAlive(&options)
+	runtime.KeepAlive(zigoNewDiagnostics)
+	return zigoOut, zig.CanceledBy(ctx, zig.ErrorNamed(zigoR))
+}
+
 // List returns the snapshots in dir or, if it has none, in its clonetree
 // directory, in the order of their directories' names. That is not quite the
 // order of their IDs: a-b is before a. A missing directory has none. It does
@@ -509,7 +580,7 @@ func List[T ~string | ~[]byte](dir T, diagnostics *Diagnostics) ([]Snapshot, err
 	zigoMemory := zig.NewMemory(zigoLib, __zigo__.Fn_zigo_free_memory)
 	defer zigoMemory.Free()
 	zigoNewDiagnostics := zig.CopyOf(diagnostics)
-	// Regular path: on linux/amd64, it calls zigo.values.write__func_19, which
+	// Regular path: on linux/amd64, it calls zigo.values.write__func_20, which
 	// is unbounded: it loops.
 	zigoCall := struct {
 		a0 uintptr
@@ -612,6 +683,22 @@ func zigoCopySnapshot(c *zig.Copier, v *Snapshot) {
 // memory.
 func zigoCopyMeasured(c *zig.Copier, v *Measured) {
 	zig.CopyPointer(&v.PrivateSize)
+}
+
+// zigoCopyCompactedSnapshot copies what v points to, which Zig owns, to
+// Go's memory.
+func zigoCopyCompactedSnapshot(c *zig.Copier, v *CompactedSnapshot) {
+	c.String(&v.Id)
+	zig.CopySlice(&v.Entries)
+	for i := range v.Entries {
+		zigoCopyCompactedEntry(c, &v.Entries[i])
+	}
+}
+
+// zigoCopyCompactedEntry copies what v points to, which Zig owns, to Go's
+// memory.
+func zigoCopyCompactedEntry(c *zig.Copier, v *CompactedEntry) {
+	c.String(&v.Path)
 }
 
 // zigoCopySnapshotUsage copies what v points to, which Zig owns, to Go's

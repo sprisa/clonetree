@@ -16,35 +16,37 @@ var data string
 // Image is the Zig library for this platform.
 var Image = &zig.Image{
 	Data:       data,
-	RelocsAt:   98908,
-	ImportsAt:  99158,
-	SymbolsAt:  99535,
-	MemSize:    135064,
+	RelocsAt:   111801,
+	ImportsAt:  112051,
+	SymbolsAt:  112496,
+	MemSize:    151496,
 	AuxvOffset: -1,
 	Segments: []zig.Segment{
 		{Start: 0, End: 5768, Data: 0, Size: 0, Writable: false, Executable: true},
-		{Start: 5768, End: 114220, Data: 0, Size: 95254, Writable: false, Executable: true},
-		{Start: 114688, End: 114696, Data: 95254, Size: 0, Writable: false, Executable: false},
-		{Start: 131072, End: 134088, Data: 95254, Size: 2699, Writable: true, Executable: false},
-		{Start: 134088, End: 135064, Data: 97953, Size: 955, Writable: true, Executable: false},
+		{Start: 5768, End: 128580, Data: 0, Size: 108395, Writable: false, Executable: true},
+		{Start: 131072, End: 131080, Data: 108395, Size: 0, Writable: false, Executable: false},
+		{Start: 147456, End: 147752, Data: 108395, Size: 0, Writable: true, Executable: false},
+		{Start: 147752, End: 150520, Data: 108395, Size: 2451, Writable: true, Executable: false},
+		{Start: 150520, End: 151496, Data: 110846, Size: 955, Writable: true, Executable: false},
 	},
 }
 
 // Offsets of the exported functions in the image.
 const (
 	Fn__creatorClone     = 5872
-	Fn__creatorCreate    = 51264
-	Fn__creatorDestroy   = 49864
-	Fn__creatorProgress  = 50080
-	Fn__measurerCreate   = 49620
-	Fn__measurerDestroy  = 36380
-	Fn__measurerFound    = 37260
-	Fn__measurerMeasure  = 37304
-	Fn__measurerMeasured = 36396
-	Fn__removerCreate    = 36136
+	Fn__creatorCreate    = 51596
+	Fn__creatorDestroy   = 50196
+	Fn__creatorProgress  = 50412
+	Fn__measurerCreate   = 49952
+	Fn__measurerDestroy  = 36712
+	Fn__measurerFound    = 37592
+	Fn__measurerMeasure  = 37636
+	Fn__measurerMeasured = 36728
+	Fn__removerCreate    = 36468
 	Fn__removerDelete    = 5820
-	Fn__removerDestroy   = 21432
-	Fn__removerProgress  = 21576
+	Fn__removerDestroy   = 21708
+	Fn__removerProgress  = 21852
+	Fn_compact           = 68296
 	Fn_list              = 5928
 	Fn_usage             = 5768
 	Fn_zigo_free_memory  = 6320
