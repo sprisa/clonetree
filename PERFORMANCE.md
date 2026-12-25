@@ -106,6 +106,12 @@ Deleting a clone of the cloning workload took 8.05s (medians of four), with
 As with reads, APFS serializes much of the work. Past four workers, contention
 costs more than the extra workers save.
 
+From macOS 14, a directory that is empty is removed by its path in the snapshot,
+following no symlinks. Before, and on Linux, the directory that it is in is
+opened again for that. On a tree with 611 directories and 4,000 files, this
+halved how many are opened, and took 6–8% fewer instructions. The times above are
+from before this.
+
 ### Usage and compaction
 
 `usage` reads one snapshot with one reader, and `compact` reads every snapshot

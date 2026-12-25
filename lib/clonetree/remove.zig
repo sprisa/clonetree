@@ -231,6 +231,12 @@ pub const Remover = struct {
         };
     }
 
+    fn removeEmpty(r: *Remover, worker: *Worker, node: *Node) os.SystemError!void {
+        // If this fails, the other way finds out why, or does what is missing.
+        return os.rmdirBeneath(r.base, node.writePath(&worker.parent_path)) catch
+            r.inParent(worker, node, os.rmdir);
+    }
+
     /// Removes everything in the open directory except its subdirectories,
     /// which it adds to worker.names.
     fn removeFiles(r: *Remover, io: Io, worker: *Worker, node: *Node) Error!void {
@@ -320,7 +326,7 @@ pub const Remover = struct {
         var next: ?*Node = first;
         while (next) |node| {
             if (node.pending.fetchSub(1, .acq_rel) != 1) return;
-            if (r.inParent(worker, node, os.rmdir)) |_| {
+            if (r.removeEmpty(worker, node)) |_| {
                 _ = r.removed.fetchAdd(1, .monotonic);
             } else |err| switch (err) {
                 error.FileNotFound => {},
