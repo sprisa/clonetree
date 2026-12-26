@@ -72,6 +72,22 @@ struct CUsageEntry {
     missing_size_known: bool,
 }
 
+#[repr(C)]
+struct CCompactedEntry {
+    path: Str,
+    directory: bool,
+    size: u64,
+}
+
+#[repr(C)]
+struct CCompactedSnapshot {
+    id: Str,
+    files: u64,
+    size: u64,
+    entries: *const CCompactedEntry,
+    entries_len: usize,
+}
+
 type Context = *mut c_void;
 
 unsafe extern "C" {
@@ -88,6 +104,13 @@ unsafe extern "C" {
         each: extern "C" fn(*const CUsageEntry, Context),
         context: Context,
         private_size: *mut u64,
+        diagnostics: *mut Diagnostics,
+    ) -> c_int;
+    fn clonetree_compact(
+        dir: *const c_char,
+        dry_run: bool,
+        each: extern "C" fn(*const CCompactedSnapshot, Context),
+        context: Context,
         diagnostics: *mut Diagnostics,
     ) -> c_int;
     fn clonetree_new(
@@ -164,6 +187,34 @@ pub fn usage(dir: &Path, id: &str) -> Result<SnapshotUsage, Error> {
     };
     check(code, &d)?;
     Ok(usage)
+}
+
+pub fn compact(dir: &Path, dry_run: bool) -> Result<Vec<CompactedSnapshot>, Error> {
+    extern "C" fn each(s: *const CCompactedSnapshot, context: Context) {
+        let snapshots = unsafe { &mut *(context as *mut Vec<CompactedSnapshot>) };
+        let s = unsafe { &*s };
+        let entries = unsafe { slice::from_raw_parts(s.entries, s.entries_len) };
+        snapshots.push(CompactedSnapshot {
+            id: String::from_utf8_lossy(bytes(&s.id)).into_owned(),
+            files: s.files,
+            size: s.size,
+            entries: entries
+                .iter()
+                .map(|e| CompactedEntry {
+                    path: PathBuf::from(OsStr::from_bytes(bytes(&e.path))),
+                    directory: e.directory,
+                    size: e.size,
+                })
+                .collect(),
+        });
+    }
+    let dir = c_path(dir)?;
+    let mut snapshots = Vec::new();
+    let mut d = diagnostics();
+    let context = &mut snapshots as *mut _ as Context;
+    let code = unsafe { clonetree_compact(dir.as_ptr(), dry_run, each, context, &mut d) };
+    check(code, &d)?;
+    Ok(snapshots)
 }
 
 pub fn new(project: &Path, id: &str, options: NewOptions) -> Result<Created, Error> {

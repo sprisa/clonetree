@@ -13,6 +13,8 @@ pub const _MeasureOptions = clonetree.MeasureOptions;
 
 pub const list = clonetree.list;
 pub const usage = clonetree.usage;
+pub const compact = clonetree.compact;
+pub const CompactOptions = clonetree.CompactOptions;
 
 pub const _creatorCreate = Creator.create;
 pub const _creatorClone = Creator.clone;

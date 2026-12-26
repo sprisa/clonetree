@@ -43,6 +43,12 @@ pub const usage = usage_file.usage;
 pub const SnapshotUsage = usage_file.SnapshotUsage;
 pub const UsageEntry = usage_file.UsageEntry;
 
+const compact_file = @import("compact.zig");
+pub const compact = compact_file.compact;
+pub const CompactOptions = compact_file.Options;
+pub const CompactedSnapshot = compact_file.CompactedSnapshot;
+pub const CompactedEntry = compact_file.CompactedEntry;
+
 pub const Error = sys.Error;
 pub const Snapshot = snapshots.Snapshot;
 

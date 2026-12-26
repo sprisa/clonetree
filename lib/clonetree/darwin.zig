@@ -544,3 +544,108 @@ pub const Files = struct {
         return .{ .file = file };
     }
 };
+
+// The rest is for compacting.
+
+/// Opens a file to read, which is not a symlink.
+pub fn openFile(dir: fd_t, name: Path) SystemError!fd_t {
+    return open(dir, name, .{ .NOFOLLOW = true, .NONBLOCK = true, .CLOEXEC = true });
+}
+
+/// Fills buf from offset, or up to the end of the file.
+pub fn readAll(fd: fd_t, buf: []u8, offset: u64) SystemError![]u8 {
+    var len: usize = 0;
+    while (len < buf.len) {
+        const n = c.pread(fd, buf[len..].ptr, buf.len - len, @intCast(offset + len));
+        if (n == 0) break;
+        if (n < 0) if (errno() == .INTR) continue else return systemError(errno());
+        len += @intCast(n);
+    }
+    return buf[0..len];
+}
+
+/// Which file it is, and what changes when it does.
+pub const Status = struct {
+    device: c.dev_t,
+    inode: c.ino_t,
+    owner: c.uid_t,
+    group: c.gid_t,
+    size: u64,
+    /// The space that it takes, including what it shares.
+    allocated: u64,
+    modified: c.timespec,
+    changed: c.timespec,
+
+    pub fn of(fd: fd_t) SystemError!Status {
+        var stat: c.Stat = undefined;
+        try check(c.fstat(fd, &stat));
+        return .from(stat);
+    }
+
+    pub fn ofBeneath(dir: fd_t, name: Path) SystemError!Status {
+        var stat: c.Stat = undefined;
+        try check(c.fstatat(dir, name, &stat, c.AT.SYMLINK_NOFOLLOW));
+        return .from(stat);
+    }
+
+    fn from(stat: c.Stat) Status {
+        return .{
+            .device = stat.dev,
+            .inode = stat.ino,
+            .owner = stat.uid,
+            .group = stat.gid,
+            .size = @intCast(stat.size),
+            .allocated = @as(u64, @intCast(stat.blocks)) * 512,
+            .modified = stat.mtimespec,
+            .changed = stat.ctimespec,
+        };
+    }
+
+    pub fn eql(a: Status, b: Status) bool {
+        return std.meta.eql(a, b);
+    }
+};
+
+/// Where the start of a file's data is on disk. Null if it is not known, or
+/// there is none there.
+pub fn firstBlock(fd: fd_t) ?u64 {
+    // struct log2phys, which is packed.
+    var buf: [20]u8 = @splat(0);
+    std.mem.writeInt(i64, buf[4..12], 1, .little); // How much to look up,
+    std.mem.writeInt(i64, buf[12..20], 0, .little); // from here.
+    if (c.fcntl(fd, c.F.LOG2PHYS_EXT, &buf) != 0) return null;
+    const at = std.mem.readInt(i64, buf[12..20], .little);
+    return if (at > 0) @intCast(at) else null;
+}
+
+/// Files that share data have to be clones, which replace what is there.
+pub const shares_in_place = false;
+
+extern "c" fn flistxattr(fd: fd_t, names: ?[*]u8, size: usize, options: c_int) isize;
+extern "c" fn acl_get_fd(fd: fd_t) ?*anyopaque;
+extern "c" fn acl_free(acl: *anyopaque) c_int;
+
+/// Whether a file has nothing that replacing it could lose, except its mode and
+/// times: other links, flags, an access control list or extended attributes.
+pub fn isPlain(fd: fd_t) bool {
+    var stat: c.Stat = undefined;
+    if (c.fstat(fd, &stat) != 0 or stat.nlink != 1 or !isOrdinary(stat.flags, stat.mode)) return false;
+    if (acl_get_fd(fd)) |acl| {
+        _ = acl_free(acl);
+        return false;
+    }
+    // macOS gives files this one, and it cannot be changed.
+    const provenance = "com.apple.provenance\x00";
+    var names: [provenance.len]u8 = undefined;
+    const len = flistxattr(fd, &names, names.len, 0);
+    return len == 0 or len == provenance.len and std.mem.eql(u8, &names, provenance);
+}
+
+/// Clones a regular file to a new name.
+pub fn cloneAs(src_dir: fd_t, name: Path, dst_dir: fd_t, new_name: Path) SystemError!void {
+    return check(clonefileat(src_dir, name, dst_dir, new_name, shared.clone_nofollow));
+}
+
+pub fn getpid() u32 {
+    return @intCast(c.getpid());
+}
