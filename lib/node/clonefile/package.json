@@ -1,6 +1,6 @@
 {
   "name": "@clonetree/clonefile",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "Copy-on-write clones of files and directories, on macOS (APFS) and on Linux filesystems with reflinks (XFS, Btrfs)",
   "keywords": [
     "apfs",
