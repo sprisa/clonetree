@@ -83,6 +83,12 @@ pub fn info(dir: impl AsRef<Path>, options: InfoOptions) -> Result<Vec<SnapshotI
     native::info(dir.as_ref(), options)
 }
 
+/// Finds what uses the most in the snapshot with this ID, which can be in `dir`
+/// or in its clonetree directory. It reads the whole snapshot.
+pub fn usage(dir: impl AsRef<Path>, id: &str) -> Result<SnapshotUsage, Error> {
+    native::usage(dir.as_ref(), id)
+}
+
 /// Deletes the snapshot with this ID, and any changes in it. It can be in `dir`
 /// or in its clonetree directory.
 ///
@@ -202,6 +208,32 @@ pub enum State {
     Measuring,
     Done,
     Failed,
+}
+
+/// What a snapshot uses that nothing else does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SnapshotUsage {
+    /// What deleting it would free, roughly. It does not include the
+    /// filesystem's own data.
+    pub private_size: u64,
+    /// The files and directories that use most of it, up to 10, with the largest
+    /// first. None is in another, so what they do not add up to is elsewhere.
+    pub entries: Vec<UsageEntry>,
+}
+
+/// A file or directory in a snapshot, and what only the snapshot uses in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsageEntry {
+    /// Its path in the snapshot.
+    pub path: PathBuf,
+    /// If so, its sizes include everything in it.
+    pub directory: bool,
+    pub private_size: u64,
+    /// How much of it is in files that the project does not have at the same
+    /// path. The rest is in files that differ from the project's. It is `None`
+    /// if it is not known where the project is, as the snapshot is not in its
+    /// clonetree directory.
+    pub missing_size: Option<u64>,
 }
 
 /// Options for [`delete`].

@@ -126,6 +126,13 @@ func command() *cli.Command {
 				Action: showInfo,
 			},
 			{
+				Name:          "usage",
+				Usage:         "Show what uses the most disk in <id>",
+				ArgsUsage:     "<id>",
+				ShellComplete: completeSnapshotIDs,
+				Action:        showUsage,
+			},
+			{
 				Name:          "delete",
 				Aliases:       []string{"remove"},
 				Usage:         "Remove a snapshot and its changes",

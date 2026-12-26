@@ -11,7 +11,8 @@ func TestUnsupported(t *testing.T) {
 	_, newErr := New(t.Context(), "project", "x", nil, nil)
 	_, listErr := List("project", nil)
 	_, infoErr := Info(t.Context(), "project", nil, nil)
-	for _, err := range []error{newErr, listErr, infoErr, Delete(t.Context(), "project", "x", nil, nil)} {
+	_, usageErr := Usage(t.Context(), "project", "x", nil)
+	for _, err := range []error{newErr, listErr, infoErr, usageErr, Delete(t.Context(), "project", "x", nil, nil)} {
 		if !errors.Is(err, errors.ErrUnsupported) {
 			t.Error(err)
 		}

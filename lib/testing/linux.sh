@@ -66,7 +66,7 @@ for filesystem in xfs btrfs ext4; do
     ext4) mkfs.ext4 -q "$image" ;;
   esac
   mkdir "$work/$filesystem"
-  mount -o loop "$image" "$work/$filesystem"
+  mount -t "$filesystem" -o loop "$image" "$work/$filesystem"
   mounted+=("$work/$filesystem")
   chmod 1777 "$work/$filesystem"
 done

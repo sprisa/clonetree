@@ -32,6 +32,14 @@ export function list(dir: string): Promise<Snapshot[]>
 export function info(dir: string, options?: InfoOptions): Promise<SnapshotInfo[]>
 
 /**
+ * Finds what uses the most in the snapshot with this ID, which can be in `dir`
+ * or in its clonetree directory. It reads the whole snapshot.
+ *
+ * @throws {ClonetreeError} If it fails, the promise rejects with one.
+ */
+export function usage(dir: string, id: string): Promise<SnapshotUsage>
+
+/**
  * Deletes the snapshot with this ID, and any changes in it. It can be in `dir`
  * or in its clonetree directory.
  *
@@ -146,6 +154,36 @@ export interface SnapshotInfo {
   entries: number
   /** How long it has been measured for, or took, in milliseconds. */
   elapsedMs: number
+}
+
+/** What a snapshot uses that nothing else does. Sizes are in bytes. */
+export interface SnapshotUsage {
+  /**
+   * What deleting it would free, roughly. It does not include the filesystem's
+   * own data.
+   */
+  privateSize: number
+  /**
+   * The files and directories that use most of it, up to 10, with the largest
+   * first. None is in another, so what they do not add up to is elsewhere.
+   */
+  entries: UsageEntry[]
+}
+
+/** A file or directory in a snapshot, and what only the snapshot uses in it. */
+export interface UsageEntry {
+  /** Its path in the snapshot. */
+  path: string
+  /** If so, its sizes include everything in it. */
+  directory: boolean
+  privateSize: number
+  /**
+   * How much of it is in files that the project does not have at the same path.
+   * The rest is in files that differ from the project's. It is null if it is not
+   * known where the project is, as the snapshot is not in its clonetree
+   * directory.
+   */
+  missingSize: number | null
 }
 
 /** How far measuring a snapshot is. */

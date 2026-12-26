@@ -32,6 +32,7 @@ clonetree::delete(".", "feature", DeleteOptions::default())?;
 | `new` | Clones the project, except other snapshots, into a new snapshot. If it fails or you cancel it, it removes the partial snapshot. | `clonetree new` |
 | `list` | Returns the snapshots. It doesn't read them, so it's instant. | `clonetree ls` |
 | `info` | Measures each snapshot: the size of its files, and the disk space that only it uses. | `clonetree info` |
+| `usage` | Finds which files and directories in a snapshot use most of its disk space. | `clonetree usage` |
 | `delete` | Removes a snapshot. If it stops partway, deleting it again removes the rest. | `clonetree delete` |
 
 None of them follow symlinks out of a project or a snapshot.

@@ -63,6 +63,15 @@ struct Measured {
     elapsed_ns: u64,
 }
 
+#[repr(C)]
+struct CUsageEntry {
+    path: Str,
+    directory: bool,
+    private_size: u64,
+    missing_size: u64,
+    missing_size_known: bool,
+}
+
 type Context = *mut c_void;
 
 unsafe extern "C" {
@@ -71,6 +80,14 @@ unsafe extern "C" {
         dir: *const c_char,
         each: extern "C" fn(*const CSnapshot, Context),
         context: Context,
+        diagnostics: *mut Diagnostics,
+    ) -> c_int;
+    fn clonetree_usage(
+        dir: *const c_char,
+        id: *const c_char,
+        each: extern "C" fn(*const CUsageEntry, Context),
+        context: Context,
+        private_size: *mut u64,
         diagnostics: *mut Diagnostics,
     ) -> c_int;
     fn clonetree_new(
@@ -119,6 +136,34 @@ pub fn list(dir: &Path) -> Result<Vec<Snapshot>, Error> {
     };
     check(code, &d)?;
     Ok(snapshots)
+}
+
+pub fn usage(dir: &Path, id: &str) -> Result<SnapshotUsage, Error> {
+    extern "C" fn each(e: *const CUsageEntry, context: Context) {
+        let entries = unsafe { &mut *(context as *mut Vec<UsageEntry>) };
+        let e = unsafe { &*e };
+        entries.push(UsageEntry {
+            path: PathBuf::from(OsStr::from_bytes(bytes(&e.path))),
+            directory: e.directory,
+            private_size: e.private_size,
+            missing_size: e.missing_size_known.then_some(e.missing_size),
+        });
+    }
+    let (dir, id) = (c_path(dir)?, c_string(id)?);
+    let mut usage = SnapshotUsage::default();
+    let mut d = diagnostics();
+    let code = unsafe {
+        clonetree_usage(
+            dir.as_ptr(),
+            id.as_ptr(),
+            each,
+            &mut usage.entries as *mut _ as Context,
+            &mut usage.private_size,
+            &mut d,
+        )
+    };
+    check(code, &d)?;
+    Ok(usage)
 }
 
 pub fn new(project: &Path, id: &str, options: NewOptions) -> Result<Created, Error> {

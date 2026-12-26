@@ -43,11 +43,14 @@ __all__ = [
     "Progress",
     "Snapshot",
     "SnapshotInfo",
+    "SnapshotUsage",
     "State",
+    "UsageEntry",
     "delete",
     "info",
     "list",
     "new",
+    "usage",
 ]
 
 PathLike = str | bytes | os.PathLike[str] | os.PathLike[bytes]
@@ -221,6 +224,35 @@ class SnapshotInfo:
     """How long it has been measured for, or took, in seconds."""
 
 
+@dataclass(frozen=True)
+class UsageEntry:
+    """A file or directory in a snapshot, and what only the snapshot uses in
+    it."""
+
+    path: str
+    """Its path in the snapshot."""
+    directory: bool
+    """If so, its sizes include everything in it."""
+    private_size: int
+    missing_size: int | None
+    """How much of it is in files that the project does not have at the same
+    path. The rest is in files that differ from the project's. It is None if it
+    is not known where the project is, as the snapshot is not in its clonetree
+    directory."""
+
+
+@dataclass(frozen=True)
+class SnapshotUsage:
+    """What a snapshot uses that nothing else does. Sizes are in bytes."""
+
+    private_size: int
+    """What deleting it would free, roughly. It does not include the
+    filesystem's own data."""
+    entries: builtins.list[UsageEntry]
+    """The files and directories that use most of it, up to 10, with the largest
+    first. None is in another, so what they do not add up to is elsewhere."""
+
+
 class Cancel:
     """Cancels new, info or delete while they run, from any thread. If it was
     canceled before one starts, that one raises Error with code "Canceled" at
@@ -293,7 +325,18 @@ class _Measured(ctypes.Structure):
     ]
 
 
+class _UsageEntry(ctypes.Structure):
+    _fields_ = [
+        ("path", _String),
+        ("directory", ctypes.c_bool),
+        ("private_size", ctypes.c_uint64),
+        ("missing_size", ctypes.c_uint64),
+        ("missing_size_known", ctypes.c_bool),
+    ]
+
+
 _EachFn = ctypes.CFUNCTYPE(None, ctypes.POINTER(_Snapshot), ctypes.c_void_p)
+_UsageFn = ctypes.CFUNCTYPE(None, ctypes.POINTER(_UsageEntry), ctypes.c_void_p)
 _NewFn = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.POINTER(_NewProgress), ctypes.c_void_p)
 _InfoFn = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.POINTER(_Measured), ctypes.c_size_t, ctypes.c_bool, ctypes.c_void_p)
 _DeleteFn = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_uint64, ctypes.c_void_p)
@@ -323,6 +366,10 @@ def _load() -> ctypes.CDLL | None:
         signatures = {
             "clonetree_error_name": ([c_int], c_char_p),
             "clonetree_list": ([c_char_p, _EachFn, c_void_p, _DiagnosticsP], c_int),
+            "clonetree_usage": (
+                [c_char_p, c_char_p, _UsageFn, c_void_p, ctypes.POINTER(ctypes.c_uint64), _DiagnosticsP],
+                c_int,
+            ),
             "clonetree_new": (
                 [c_char_p, c_char_p, c_char_p, _NewFn, c_void_p, _CancelP, ctypes.POINTER(_Created), _DiagnosticsP],
                 c_int,
@@ -450,6 +497,28 @@ def info(
     code = lib.clonetree_info(_path(dir), size_only, _InfoFn(callback), None, _cancel(cancel), ctypes.byref(d))
     _check(code, d, callback)
     return result
+
+
+def usage(dir: PathLike, id: str) -> SnapshotUsage:
+    """Finds what uses the most in the snapshot with this ID, which can be in dir
+    or in its clonetree directory. It reads the whole snapshot, and does not
+    notice Ctrl-C until it is done."""
+    lib = _require()
+    entries: builtins.list[UsageEntry] = []
+
+    def add(entry: ctypes._Pointer[_UsageEntry], _: object) -> None:
+        e = entry.contents
+        missing_size = e.missing_size if e.missing_size_known else None
+        entries.append(UsageEntry(e.path.str(), e.directory, e.private_size, missing_size))
+
+    each = _Callback(add)
+    private_size = ctypes.c_uint64()
+    d = _Diagnostics()
+    code = lib.clonetree_usage(
+        _path(dir), _id(id), _UsageFn(each), None, ctypes.byref(private_size), ctypes.byref(d)
+    )
+    _check(code, d, each)
+    return SnapshotUsage(private_size.value, entries)
 
 
 def delete(
