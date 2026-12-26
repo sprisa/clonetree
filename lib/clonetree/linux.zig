@@ -37,6 +37,11 @@ pub fn rmdir(dir: fd_t, name: Path) SystemError!void {
     return check(linux.unlinkat(dir, name, linux.AT.REMOVEDIR));
 }
 
+/// Linux cannot do this without following symlinks.
+pub fn rmdirBeneath(_: fd_t, _: Path) SystemError!void {
+    return error.OperationUnsupported;
+}
+
 pub fn rename(from: fd_t, name: Path, to: fd_t, new_name: Path) SystemError!void {
     return check(linux.renameat(from, name, to, new_name));
 }
