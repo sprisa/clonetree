@@ -18,7 +18,7 @@ func TestRootHelpOverview(t *testing.T) {
 		for _, want := range []string{
 			"Copy your repo, node_modules and all, in seconds.",
 			"Get started", "clonetree new my-feature",
-			"Commands", "list, ls", "delete <id>",
+			"Commands", "list, ls", "delete, remove <id>",
 			"Options", "-d, --dir <dir>", "(default: clonetree)",
 			"/##", // Plain ASCII art: no color in a buffer.
 		} {
@@ -43,7 +43,7 @@ func TestCommandHelp(t *testing.T) {
 		{[]string{"info", "--help"}, []string{"Columns", "DISK USED", "SAVED", "FULL COPY", "--size-only", "less CPU"}, []string{"--skip-private-size"}},
 		{[]string{"ls", "--help"}, []string{"clonetree list", "(also: ls)", "-d, --dir <dir>"}, []string{"--no-progress"}},
 		{[]string{"init", "--help"}, []string{"clonetree init", ".gitignore"}, []string{"--dir", "--no-progress"}},
-		{[]string{"delete", "--help"}, []string{"clonetree delete <id>", "There is no undo."}, nil},
+		{[]string{"delete", "--help"}, []string{"clonetree delete <id>", "(also: remove)", "There is no undo."}, nil},
 	} {
 		output, err := runCLI(t, tc.args...)
 		if err != nil {

@@ -49,7 +49,7 @@ func TestCustomSnapshotDirectory(t *testing.T) {
 			if err != nil || !strings.Contains(output, "copy") || strings.Contains(output, "default-only") {
 				t.Fatalf("custom info: %s, %v", output, err)
 			}
-			if _, err := runCLI(t, "delete", "--dir", directory, "copy"); err != nil {
+			if _, err := runCLI(t, "remove", "--dir", directory, "copy"); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.Lstat(tree); !os.IsNotExist(err) {
